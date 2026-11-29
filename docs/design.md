@@ -738,7 +738,10 @@ on the left. Use `component-reference.svg` to locate components by designator.
   approaches pin 1 on the parallel diagonal. U10 pin 4 drives both
   buffers. West of U10, the 6.06 mm enable trace
   runs straight through TP12 to U12 pin 1. East of U10, it passes through
-  the R36 pull-up pad on its way to U9 pin 1. U12 pin 1 faces TP12.
+  the R36 pull-up pad on its way to U9 pin 1. From U10 pin 5, the 2.075 mm
+  trace runs straight south through the 3.3 V via to C32. R36 taps this
+  trace from the east. C32's ground pad runs 0.90 mm north to its L2 via.
+  U12 pin 1 faces TP12.
   The motor command runs 7.41 mm from U2 pin 16 through
   R37 pad 2 to U9 pin 2. The final 1.68 mm runs straight south from R37.
   The upper-left pad of U9 is pin 3. Its 0.75 mm trace runs left to the

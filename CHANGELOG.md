@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Rotate C32 below U10. Run the 3.3 V feed straight through its via to
+  C32, with a horizontal branch to R36 and a parallel ground return to L2.
+
 - Route the X driver UART diagonally into U5 and run ENN straight beside
   C18. Pair C31's 3.3 V and ground vias between the capacitor and U12.
 

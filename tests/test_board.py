@@ -867,19 +867,24 @@ class PlacementGeometryTests(unittest.TestCase):
                     "V3V3", self.top_trace_contact(ref, "5"), self.top_trace_contact(bypass, "1"),
                 ), 2.0)
 
-    def test_c31_has_paired_vias_between_the_buffer_and_capacitor(self):
-        supply_pin = pad_center(self.footprints["U12"], "5")
-        rows = []
-        for pin, net, layer in (("1", "V3V3", "In2.Cu"), ("2", "GND", "In1.Cu")):
-            pad = self.top_trace_contact("C31", pin)
-            candidates = [at for at in self.through_via_positions(net)
-                          if at[0] == pad[0] and supply_pin[1] < at[1] < pad[1]]
-            self.assertEqual(len(candidates), 1, net)
-            via, = candidates
-            self.assertTrue(in_ground_fill(via, plane_fills(self.board, net)[layer]))
-            self.assertAlmostEqual(self.top_trace_length(net, pad, via), math.dist(pad, via))
-            rows.append(via[1])
-        self.assertEqual(rows[0], rows[1])
+    def test_u10_and_u12_have_paired_vias_between_vcc_and_the_bypass(self):
+        for chip, cap in (("U10", "C32"), ("U12", "C31")):
+            with self.subTest(chip=chip, cap=cap):
+                vcc = self.top_trace_contact(chip, "5")
+                supply = self.top_trace_contact(cap, "1")
+                self.assertEqual(supply[0], vcc[0])
+                self.assertAlmostEqual(self.top_trace_length("V3V3", vcc, supply), math.dist(vcc, supply))
+                rows = []
+                for pin, net, layer in (("1", "V3V3", "In2.Cu"), ("2", "GND", "In1.Cu")):
+                    pad = self.top_trace_contact(cap, pin)
+                    candidates = [at for at in self.through_via_positions(net)
+                                  if at[0] == pad[0] and vcc[1] < at[1] < pad[1]]
+                    self.assertEqual(len(candidates), 1, net)
+                    via, = candidates
+                    self.assertTrue(in_ground_fill(via, plane_fills(self.board, net)[layer]))
+                    self.assertAlmostEqual(self.top_trace_length(net, pad, via), math.dist(pad, via))
+                    rows.append(via[1])
+                self.assertEqual(rows[0], rows[1])
 
     def test_u9_ground_trace_reaches_its_via(self):
         pad = pad_center(self.footprints["U9"], "3")
