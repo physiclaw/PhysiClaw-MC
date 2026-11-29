@@ -14,11 +14,12 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from build import digest, kicad_environment
-from board_data import pad_center
+from board_data import pad_center, read_guide_parts
 from guide_ic import CARDS, TRANSISTOR_CARDS
 from guide_zones import SCHEMATICS, ZONES
 from inspection_views import SVG, board_bounds, board_edges, draw, save
-from kicad_board import Board, children, loads, rotate, values
+from kicad_board import Board, children, rotate, values
+from schematic_svg import read_sheets
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -267,7 +268,6 @@ def focus_view(svg, name, centre, width, bounds):
 
 def schematic_sources():
     project = ROOT / "pcb/kicad"
-    pages = {}
     cli = os.environ.get("KICAD_CLI") or shutil.which("kicad-cli")
     if not cli:
         cli = next((p for p in (Path("/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli"),
@@ -278,33 +278,7 @@ def schematic_sources():
                         "-o", folder, project/"PCW-MC-01.kicad_sch"],
                        check=True, stdout=subprocess.DEVNULL,
                        env=kicad_environment(shutil.which(str(cli)) or cli, Path(folder)))
-        plots = [ET.parse(path).getroot() for path in Path(folder).glob("*.svg")]
-        for path in sorted((project / "schematics").glob("*.kicad_sch")):
-            page = int(path.name[:2])+1
-            symbols = {}
-            for node in children(loads(path.read_text(encoding="utf-8")), "symbol"):
-                ref = next(p[2] for p in children(node, "property") if p[1] == "Reference")
-                if not ref.startswith("#"):
-                    symbols[ref] = values(node, "at")[:2]
-            plot, = [p for p in plots if symbols.keys() <= {t.text for t in p.iter(SVG+"text")}]
-            art = ET.Element(SVG+"g", {"id": f"sheet-{page}", "font-family": "sans-serif"})
-            for group in plot.findall(SVG+"g"):
-                # KiCad supplies a searchable text layer over stroked glyphs. Use its
-                # own glyph widths and anchors with native text for legibility at zoom.
-                for parent in group.iter():
-                    for child in list(parent):
-                        if child.get("class") == "stroked-text":
-                            parent.remove(child)
-                        elif child.tag == SVG+"text":
-                            colour = re.search(r"(?:^|;)\s*stroke:(#[0-9a-fA-F]+)", parent.get("style", ""))
-                            child.set("fill", colour[1] if colour else INK)
-                            child.set("opacity", "1")
-                art.append(group)
-            ref_labels = {ref: min(((float(t.get("x")), float(t.get("y")))
-                               for t in art.iter(SVG+"text") if t.text == ref),
-                              key=lambda xy: math.dist(xy, centre)) for ref, centre in symbols.items()}
-            pages[page] = (art, symbols, ref_labels)
-    return pages
+        return read_sheets(project, folder)
 
 
 def draw_schematic(svg, crops, pages, parts, h):
@@ -610,8 +584,7 @@ def main():
         if digest(path) != expected:
             raise ValueError(f"{path.name} differs from the build manifest. Run make build first.")
     copper = Copper(Board(pcb))
-    raw = (GUIDE / "parts.js").read_text().split("const parts = ", 1)[1]
-    parts = json.loads(raw.strip().removesuffix(";"))
+    parts = read_guide_parts(GUIDE / "parts.js")
     with (BUILD / "assembly/assembly.csv").open() as f:
         bom = {row["Reference"]: row for row in csv.DictReader(f)}
     if len(parts) != len(bom) or {p["ref"]: (p["mpn"], p["code"], p["process"]) for p in parts} != {

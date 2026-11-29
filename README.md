@@ -44,6 +44,17 @@ For offline builds, run `uv sync --locked` once while online, then use
 
 ### Review the PCB
 
+`make build` generates two offline pages. Keep them together when copying them so
+the links between schematic symbols and PCB footprints work.
+
+- **`build/schematic.html`** shows all nine KiCad sheets in order. Choose
+  **Print schematic** to print one sheet per landscape A4 page.
+- **`build/pcb-routing.html`** shows both copper layers above the bill of materials.
+  Select a connector name, footprint, or BOM reference for specifications and a
+  JLCPCB link. Select a trace or connector pin to follow its wiring across branches
+  and layer changes. Ground and power-plane traces show their local connection.
+  Select a pin in the connection list to locate it on the highlighted route.
+
 Open the [中文互动图解](docs/pcb-guide/index.html) in a browser to explore the
 nine circuit areas. Select a component label to compare its routed footprint
 with the same part in the KiCad schematic. Each area has a standalone SVG

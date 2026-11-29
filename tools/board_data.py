@@ -1,6 +1,7 @@
 """Build the assembly tables and verify v1.0's plotted manufacturing geometry."""
 
 import csv
+import json
 import math
 import re
 from collections import Counter, defaultdict
@@ -25,6 +26,11 @@ def write_csv(path, headers, rows):
 def ref_key(ref):
     prefix, number = re.fullmatch(r"([A-Z]+)([0-9]+)", ref).groups()
     return prefix, int(number)
+
+
+def read_guide_parts(path):
+    raw = path.read_text(encoding="utf-8").split("const parts = ", 1)[1]
+    return json.loads(raw.strip().removesuffix(";"))
 
 
 def pad_center(footprint, number):
@@ -224,6 +230,15 @@ def read_drill(path):
             )
         )
     return result
+
+
+def read_capped_drills(path):
+    """Return the treated drill centres and diameters in board coordinates (mm)."""
+    with path.open(encoding="utf-8", newline="") as stream:
+        return {
+            (float(row["Gerber_X_mm"]), -float(row["Gerber_Y_mm"]), float(row["Drill_mm"]))
+            for row in csv.DictReader(stream)
+        }
 
 
 def write_via_fill_layer(path, holes):

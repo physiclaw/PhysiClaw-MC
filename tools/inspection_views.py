@@ -169,12 +169,8 @@ def board_edges(board):
             if values(node, "layer") == ["Edge.Cuts"]]
 
 
-def drill_map(out, cam, vias, edges, bounds, board):
+def drill_map(out, cam, capped, edges, bounds, board):
     x0, y0, w, h = bounds
-    with vias.open(newline="") as source:
-        capped = {(round(float(r["Gerber_X_mm"]), 3),
-                   round(-float(r["Gerber_Y_mm"]), 3))
-                  for r in csv.DictReader(source)}
     svg = sheet("Drill and slot map", "Top view · Actual drill sizes · Millimetres",
                 w+8, h+24)
     panel = draw(svg, "g", transform=f"translate({4-x0} {14-y0})")
@@ -187,7 +183,7 @@ def drill_map(out, cam, vias, edges, bounds, board):
         holes = read_drill(next(cam.glob(f"*-{kind}.drl")))
         counts[kind] = len(holes)
         for x, y, diameter, length, angle in holes:
-            ink = "#a65c13" if kind == "PTH" and (round(x,3), round(y,3)) in capped else colour
+            ink = "#a65c13" if kind == "PTH" and (x, y, diameter) in capped else colour
             slot = length != diameter
             slots += slot
             hole = draw(panel, "rect", x=x-length/2, y=y-diameter/2,
@@ -258,12 +254,17 @@ def artwork_boxes(panel):
                     xs, ys = zip(*points)
                     yield min(xs)-pad, min(ys)-pad, max(xs)+pad, max(ys)+pad
                     continue
-            for (x, y), (u, v) in zip(points, points[1:]):
-                steps = math.ceil(max(abs(x-u), abs(y-v))/.18) if x != u and y != v else 1
-                for step in range(steps):
-                    xs = [x+(u-x)*i/steps for i in (step, step+1)]
-                    ys = [y+(v-y)*i/steps for i in (step, step+1)]
-                    yield min(xs)-pad, min(ys)-pad, max(xs)+pad, max(ys)+pad
+            yield from stroke_boxes(points, pad)
+
+
+def stroke_boxes(points, pad):
+    """Conservative ink bounds along a polyline, including diagonal strokes."""
+    for (x, y), (u, v) in zip(points, points[1:]):
+        steps = math.ceil(max(abs(x-u), abs(y-v))/.18) if x != u and y != v else 1
+        for step in range(steps):
+            xs = [x+(u-x)*i/steps for i in (step, step+1)]
+            ys = [y+(v-y)*i/steps for i in (step, step+1)]
+            yield min(xs)-pad, min(ys)-pad, max(xs)+pad, max(ys)+pad
 
 
 def mounting_pads(board):

@@ -16,7 +16,8 @@ import tomllib
 from xml.etree import ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from board_data import assembly, check_paste, geometry, require
+from board_explorer import write_board_pages
+from board_data import assembly, check_paste, geometry, read_capped_drills, require
 from inspection_views import (
     COPPER_COLOURS, PAPER, SVG, append_artwork, board_bounds, board_edges,
     component_reference, draw, drill_map, mask_and_paste, panel_drawing, probe_map, save,
@@ -314,7 +315,7 @@ def l3_copper_colours(board, work, complete, run):
     return zones
 
 
-def pcb_views(board, pcb, work, out, cam, fill_and_cap, assy, panel_path, run):
+def pcb_views(board, pcb, work, out, cam, capped_drills, assy, panel_path, run):
     routing = work / "routing-view.kicad_pcb"
     board.write_routing_view(routing)
 
@@ -354,7 +355,7 @@ def pcb_views(board, pcb, work, out, cam, fill_and_cap, assy, panel_path, run):
 
     panel_drawing(panel_path, board, bounds)
     component_reference(out, board, bounds, fab, BOARD, VERSION)
-    drill_map(out, cam, fill_and_cap, edges, bounds, board)
+    drill_map(out, cam, capped_drills, edges, bounds, board)
     mask_and_paste(out, pcb, work, board, bounds,
                    lambda source, layer, path: plot_board_svg(source, layer, path, run, drills="0"))
     usb_review(out, board, bounds, fab)
@@ -541,6 +542,8 @@ def build(work, *, verbose=False):
 
     stage(3, "Generate review drawings and 3D views")
     run("sch", "export", "pdf", "--black-and-white", "-o", review / "schematic.pdf", sch)
+    plots = work / "schematic-svg"
+    run("sch", "export", "svg", "--exclude-drawing-sheet", "--no-background-color", "-o", plots, sch)
     step = review / f"{BOARD}-bare-board.step"
     step_options = ()
     if platform.system() == "Darwin":
@@ -550,8 +553,10 @@ def build(work, *, verbose=False):
     run("pcb", "export", "step", "--board-only", *step_options, "-o", step, pcb)
     require(step.stat().st_size > 0, "KiCad wrote an empty STEP model")
     assembly_drawing(board, work, assy / "top-assembly.pdf", run)
-    pcb_views(board, pcb, work, view, cam, fill_and_cap, assy,
+    capped_drills = read_capped_drills(fill_and_cap)
+    pcb_views(board, pcb, work, view, cam, capped_drills, assy,
               dist / f"{DIST_PREFIX}-panel.jpg", run)
+    write_board_pages(review, board, cad, plots, capped_drills)
     shutil.copyfile(ROOT / "manufacturing/process.md", review / "process.md")
     shutil.copyfile(ROOT / firmware_config, review / firmware_config)
     shutil.copyfile(ROOT / "LICENSE", review / "LICENSE")
@@ -573,6 +578,15 @@ def build(work, *, verbose=False):
         "tools/kicad_board.py",
         "tools/build.py",
         "tools/board_data.py",
+        "tools/board_explorer.py",
+        "tools/routing_labels.py",
+        "tools/board_routes.py",
+        "tools/explorer/routing.js",
+        "tools/schematic_svg.py",
+        "tools/explorer/page.html",
+        "tools/explorer/explorer.css",
+        "tools/explorer/schematic.css",
+        "docs/pcb-guide/parts.js",
         "tools/inspection_views.py",
         "manufacturing/jlc-parts.csv",
         "manufacturing/process.md",
@@ -648,6 +662,8 @@ def main():
     for path, description in (
         ("dist/", "JLCPCB order files"),
         ("build/", "Schematic, assembly drawings and 3D views"),
+        ("build/schematic.html", "All schematic sheets"),
+        ("build/pcb-routing.html", "Top and bottom copper with component references"),
         ("build/checks/", "KiCad check reports"),
         ("build/manifest.json", "Build details and file checksums"),
     ):
