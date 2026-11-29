@@ -42,6 +42,80 @@ The fitted part gives about 3.26 µF at 5.25 V.
 [Original capacitor](https://product.samsungsem.com/mlcc/CL10A225KO8NNN.do) ·
 [Fitted capacitor](https://product.samsungsem.com/mlcc/CL21B475KAFNNN.do)
 
+### IC audit of the routed board, 28–29 November 2026
+
+**Disposition for PCB `6b94d42`.** The ten fitted ICs agree with the
+manufacturer pinouts and the normal operating logic. Production motor enable
+remains open. A driver can lose its configuration while the controller still
+accepts motion. Reset under USB drive and rail transients also need first-article
+measurements.
+
+A fresh KiCad XML netlist matched all 156 numbered IC pins to their PCB pads,
+including the 41 individually open pins in the [pin record](#pin-and-net-record).
+All 385 exported component pins matched the PCB. All 107 fitted references
+matched across the schematic, PCB, assembly list and supplier table. The
+manufacturing build, 60 repository tests and 11 Gerber plane checks passed.
+KiCad 10.0.8 reported zero ERC, DRC, unrouted or schematic-parity issues.
+Lengths below follow routed copper between pad centres unless a via is named.
+
+| IC | Result on this revision |
+| --- | --- |
+| U1 · TPS54302DDCR | Floating EN uses the internal bias. C2 to VIN is 2.50 mm and SW to L1 is 2.18 mm. C3 is 100 nF from BOOT to SW. The divider senses the output at C5 and returns to U1 ground. At 12 V the divider and feedback limits give 3.257–3.437 V before ripple. Check the 0.60 A load step at the regulator and at U11. [TI §§5.5, 7.2–7.4](https://www.ti.com/lit/ds/symlink/tps54302.pdf) |
+| U2 · ESP32-WROOM-32UE-N4 | The N4 module leaves GPIO16/17 available for the driver UART. The boot straps, external antenna provision, 22 µF bulk capacitor and 1.95 mm path to the 100 nF bypass agree with the application circuit. Check GPIO0 at EN release during auto-download and TP9 during a supervisor reset. [Espressif §§3–4, 6 and 9](https://documentation.espressif.com/esp32-wroom-32e_esp32-wroom-32ue_datasheet_en.html) |
+| U3 · TPD4E05U06DQAR | D−, D+ and VBUS reach active clamp pins 1, 2 and 5. Pins 9 and 10 carry the board's flow-through copper. Ground pins 3 and 8 have 0.88 and 0.73 mm traces to ground vias. The B7 contact uses a short layer crossover before the clamp. Exercise both plug orientations in the enclosure ESD test. [TI table 4-2 and layout guidance](https://www.ti.com/lit/ds/symlink/tpd4e05u06.pdf) |
+| U4 · CP2102N-A02-GQFN24R | VIO, VDD and VREGIN share the external rail. The 100 nF paths are 1.65, 2.43 and about 2.6 mm. The 4.7 µF capacitors share a bank, with 5.81–8.91 mm from VREGIN. At 4.4 V VBUS, opposing 1% divider tolerances and 1.1 µA sink leakage give 2.967 V at sense, 130 mV above VIH at the high rail corner. Verify rails during traffic, read back the self-powered descriptor and cold-start with USB already attached on the intended hub. [Silicon Labs figures 2.3/2.6 and table 3.7](https://www.silabs.com/documents/public/data-sheets/cp2102n-datasheet.pdf) · [A02 erratum E110](https://www.silabs.com/documents/public/errata/cp2102n-errata.pdf) |
+| U5 · TMC2209-LA-T, J3 | Address 0. The two VS-to-100 nF paths measure 3.13 and 2.77 mm. Both sense paths measure 2.54 mm with matched widths. The new winding routes retain L3 ground beneath L4. [ADI §§2–4, 9 and 21][TMC2209 datasheet] |
+| U6 · TMC2209-LA-T, J4 | Address 1. The corresponding VS paths are 2.95 and 2.62 mm, and the sense paths are 2.37 and 2.41 mm. Both drivers have the 22 nF pump capacitor, 100 nF VCP-to-VS capacitor, 4.7 µF at 5VOUT and 16 grounded thermal vias each. Verify VS ≥5.5 V in operation and junction temperature ≤125 °C under combined load. [ADI §§2, 20–21][TMC2209 datasheet] |
+| U9 · SN74LVC1G125DBVR | Active-low OE gates the shared motor disable. R9 pulls both ENN inputs high when Y is high impedance. After moving C39, pin 5 reaches its 100 nF bypass in 1.70 mm, and the capacitor ground reaches a via in 0.99 mm. [TI pin functions and application guidance](https://www.ti.com/lit/ds/symlink/sn74lvc1g125.pdf) |
+| U10 · SN74LVC1G132DBVR | The Schmitt NAND accepts the RC-shaped ESP_EN input. With valid logic power, either input low disables both buffers. Only ESP_EN and ARM both high pass the commands. R35 defaults ARM low and R36 pulls OE high. C32 is 2.19 mm from VCC. [TI function table and thresholds](https://www.ti.com/lit/ds/symlink/sn74lvc1g132.pdf) |
+| U11 · TLV803EA30DBZR | The fitted DBZ variant has GND/RESET/VDD on pins 1/2/3. C33 is 1.85 mm from VDD. The open-drain reset has a 3.08 V nominal falling threshold and a 130–270 ms release delay under the datasheet timing conditions. [TI §§7–8 and ordering table](https://www.ti.com/lit/ds/symlink/tlv803e.pdf) |
+| U12 · SN74LVC1G125DBVR | When inhibited, R22 pulls Q7's base low and R33 pulls Q6's gate to its source. When armed, a high SOL_CMD energizes J5 through Q7/Q6. D4 provides the winding-current return at turn-off. C31 is 1.70 mm from VCC. Verify J5 and coil current directly at minimum pulse width. [TI function table](https://www.ti.com/lit/ds/symlink/sn74lvc1g125.pdf) |
+
+**Motor enable and UART.** Stock FluidNC v4.1.1 checks communication before
+programming run current and microsteps. A failed check skips that driver's
+setup, but a later move can still pull shared ENN low. The configured run
+target is 0.796 A RMS. With standard OTP and open VREF, untouched defaults
+can request about 1.40 A RMS and 8/32 microsteps on X/Y. A partial write
+that selects digital scaling while leaving full current scale can request
+1.92 A RMS. These are electrical targets. Actual winding current depends on
+the load and operating point. In service inhibit, the planner can count a
+jog while U9 keeps both motors off, invalidating the reported position.
+[FluidNC driver setup](https://github.com/bdring/FluidNC/blob/v4.1.1/FluidNC/src/Motors/TMC2209Driver.cpp) · [Error handling](https://github.com/bdring/FluidNC/blob/v4.1.1/FluidNC/src/Motors/TrinamicBase.cpp) · [Shared enable](https://github.com/bdring/FluidNC/blob/v4.1.1/FluidNC/src/Machine/Axes.cpp) · [Board configuration](../firmware/config.yaml)
+
+With the reviewed TMCStepper v0.7.3 calculation, the expected register
+fields are VSENSE = 1, IRUN = 23 and IHOLD = 4. The requested 0.150 A hold
+setting rounds to a nominal 0.166 A sine-equivalent scale. Each stationary
+winding's actual current depends on the microstep position. The shared
+500 ms idle timeout then disables both drivers after motion stops.
+[Current-setting code](https://github.com/teemuatlut/TMCStepper/blob/v0.7.3/src/source/TMCStepper.cpp#L18-L41) · [FluidNC hold multiplier](https://github.com/bdring/FluidNC/blob/v4.1.1/FluidNC/src/Motors/TrinamicBase.cpp)
+
+Hold ENN high until both addressed drivers accept their settings, including
+after a local driver reset. U11 monitors only 3.3 V, so loss of the motor
+rail can escape the MCU reset. The reviewed initialization leaves SENDDELAY
+at its single-node reset value. Set it to at least 2 at both addresses before
+the first read. At 115200 baud that changes the reply delay from 69 to
+208 µs. Check on-wire writes, the corresponding per-address IFCNT increments
+and readable GCONF/CHOPCONF. In TMCStepper v0.7.3 the IHOLD_IRUN getter
+used by the verbose dump returns a software copy. A printed target current
+alone cannot establish receipt. Capture the shipped image's UART sequence
+with the motors disconnected and check TP5 stays high on either failed setup.
+Then scope ENN, STEP and phase current on a cold first move. The configured
+zero enable delay gives no guaranteed standstill interval for StealthChop
+autotuning. [ADI §§4–6 and 17][TMC2209 datasheet] · [TMCStepper getter](https://github.com/teemuatlut/TMCStepper/blob/v0.7.3/src/source/IHOLD_IRUN.cpp) · [FluidNC dependency range](https://github.com/bdring/FluidNC/blob/v4.1.1/platformio.ini)
+
+**Reset assertion and release have different margins.** The worst calculated
+release threshold is 3.189 V, leaving 68 mV below the low buck corner. On a
+falling supply, U11's lowest specified trip is 3.018 V, only 18 mV above
+the module's 3.0 V operating minimum. U11 also filters short dips.
+After its output asserts, R40 and C8 delay ESP_EN itself. For an illustrative
+3.0 V rail held constant, C8 initially at 3.0 V, ideal low at U11 and only
+the external 10 kΩ pull-up, the 820 Ω discharge path gives a 0.758 ms
+time constant and about 1.52 ms to reach 0.60 V. USB modem drive through
+Q3 can raise the final voltage. Capture U11 pin 2, TP9 and TP12 together
+during supply sag and recovery, including both physical RTS and DTR high.
+Require TP9 ≤0.60 V for at least 50 µs and verify ENN and J5 remain inhibited
+during reset. [TI §§7.5–7.6](https://www.ti.com/lit/ds/symlink/tlv803e.pdf) · [Espressif §§4.6 and 6.3](https://documentation.espressif.com/esp32-wroom-32e_esp32-wroom-32ue_datasheet_en.html) · [First-article procedures](../manufacturing/process.md#first-article-acceptance)
+
 ### Component review, 23 November 2026
 
 For v1.0 at `c7292ef`, all 101 fitted references (45 distinct MPNs) agreed
