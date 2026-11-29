@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Route the X driver UART diagonally into U5 and run ENN straight beside
+  C18. Pair C31's 3.3 V and ground vias between the capacitor and U12.
+
+- Rotate the solenoid buffer U12 clockwise and move it toward Q7. Place
+  C31 directly below its supply pin. Route PWM into U12 on one diagonal
+  from R38 and align R22, R21, TP14 and the Q7 base on a single row.
+  Place R31 above U5 with a 2.41 mm STEP connection to pin 16.
+
 - Move the USB ground stitching via beside U3 pin 5 to give its copper
   land 0.232 mm clearance to VBUS.
 

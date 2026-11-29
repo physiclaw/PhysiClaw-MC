@@ -194,6 +194,22 @@ class PlacementGeometryTests(unittest.TestCase):
             top_only=True, segments=self.segments["F.Cu", net],
         )
 
+    def top_trace_contact(self, ref, pin):
+        """Use the pad centre when routed, otherwise use its copper landing."""
+        pad, = [p for p in self.footprints[ref].pads if p.number == pin]
+        contacts = set()
+        for track in self.segments["F.Cu", pad.net]:
+            for key in ("start", "end"):
+                at = tuple(values(track, key))
+                distance = pad.edge_distance(at)
+                if distance <= 0:
+                    self.assertLessEqual(distance + values(track, "width")[0] / 2, 1e-6, (ref, pin, at))
+                    contacts.add(at)
+        if pad.xy in contacts:
+            return pad.xy
+        self.assertEqual(len(contacts), 1, (ref, pin, contacts))
+        return contacts.pop()
+
     def l4_ground_referenced_nets(self):
         return sorted(net for (layer, net), tracks in self.segments.items()
                       if layer == "B.Cu" and tracks and net not in L4_POWER_AND_WINDING_NETS)
@@ -693,6 +709,17 @@ class PlacementGeometryTests(unittest.TestCase):
         self.assertEqual(self.footprints["U5"].angle, self.footprints["U6"].angle)
         self.assertEqual(self.footprints["J3"].angle, self.footprints["J4"].angle)
 
+    def test_x_driver_charge_pump_traces_are_short_and_matched(self):
+        lengths = []
+        for net, pin, cap_pin in (("X_CPO", "4", "1"), ("X_CPI", "5", "2")):
+            start = self.top_trace_contact("U5", pin)
+            landing = self.top_trace_contact("C18", cap_pin)
+            length = self.top_trace_length(net, start, landing)
+            self.assertAlmostEqual(length, shortest_45_length(start, landing))
+            self.assertLess(length, 2.3)
+            lengths.append(length)
+        self.assertAlmostEqual(lengths[0], lengths[1])
+
     def test_motor_controls_turn_once_on_l4_and_step_continues_through_its_via(self):
         for net in ("X_STEP", "X_DIR", "Y_STEP", "Y_DIR"):
             with self.subTest(net=net):
@@ -778,21 +805,24 @@ class PlacementGeometryTests(unittest.TestCase):
 
     def test_solenoid_base_and_gate_traces_run_directly_on_top(self):
         for net, start_ref, start_pin, end_ref, end_pin in (
-            ("SOL_ENABLE", "R21", "2", "R22", "1"),
+            ("SOL_ENABLE", "R22", "1", "R21", "2"),
             ("SOL_ENABLE", "R21", "2", "TP14", "1"),
             ("SOL_ENABLE", "TP14", "1", "Q7", "1"),
-            ("SOL_ENABLE", "R21", "2", "Q7", "1"),
+            ("SOL_ENABLE", "R22", "1", "Q7", "1"),
             ("SOL_GATE_SINK", "Q7", "3", "R45", "1"),
             ("SOL_GATE", "R45", "2", "Q6", "4"),
         ):
             with self.subTest(net=net, start=start_ref, end=end_ref):
-                start = pad_center(self.footprints[start_ref], start_pin)
-                end = pad_center(self.footprints[end_ref], end_pin)
-                length = planar_trace_length(
-                    self.board, net, ("F.Cu", start), ("F.Cu", end), top_only=True
-                )
+                start = self.top_trace_contact(start_ref, start_pin)
+                end = self.top_trace_contact(end_ref, end_pin)
+                length = self.top_trace_length(net, start, end)
                 self.assertAlmostEqual(length, math.dist(start, end))
                 self.assertFalse(self.through_via_positions(net))
+
+        base = pad_center(self.footprints["R21"], "2")
+        pulldown = pad_center(self.footprints["R22"], "1")
+        self.assertEqual(base[1], pulldown[1])
+        self.assertLess(math.dist(base, pulldown), 1.6)
 
     def test_solenoid_indicator_routing_and_silkscreen(self):
         output, ground = (pad_center(self.footprints["J5"], pin) for pin in ("1", "2"))
@@ -833,10 +863,23 @@ class PlacementGeometryTests(unittest.TestCase):
                 cap = self.footprints[bypass]
                 self.assertEqual(cap.fields["MPN"], "CL10B104KB8NNNC")
                 self.assertEqual({p.number: p.net for p in cap.pads}, {"1": "V3V3", "2": "GND"})
-                self.assertLess(planar_trace_length(
-                    self.board, "V3V3", ("F.Cu", pad_center(chip, "5")),
-                    ("F.Cu", pad_center(cap, "1")), top_only=True,
+                self.assertLess(self.top_trace_length(
+                    "V3V3", self.top_trace_contact(ref, "5"), self.top_trace_contact(bypass, "1"),
                 ), 2.0)
+
+    def test_c31_has_paired_vias_between_the_buffer_and_capacitor(self):
+        supply_pin = pad_center(self.footprints["U12"], "5")
+        rows = []
+        for pin, net, layer in (("1", "V3V3", "In2.Cu"), ("2", "GND", "In1.Cu")):
+            pad = self.top_trace_contact("C31", pin)
+            candidates = [at for at in self.through_via_positions(net)
+                          if at[0] == pad[0] and supply_pin[1] < at[1] < pad[1]]
+            self.assertEqual(len(candidates), 1, net)
+            via, = candidates
+            self.assertTrue(in_ground_fill(via, plane_fills(self.board, net)[layer]))
+            self.assertAlmostEqual(self.top_trace_length(net, pad, via), math.dist(pad, via))
+            rows.append(via[1])
+        self.assertEqual(rows[0], rows[1])
 
     def test_u9_ground_trace_reaches_its_via(self):
         pad = pad_center(self.footprints["U9"], "3")
@@ -877,36 +920,33 @@ class PlacementGeometryTests(unittest.TestCase):
         ):
             with self.subTest(net=net):
                 pads = [("U2", gpio_pin), *taps, (buffer, "2")]
-                points = [("F.Cu", pad_center(self.footprints[ref], pin)) for ref, pin in pads]
-                length = planar_trace_length(self.board, net, points[0], points[-1], top_only=True)
+                points = [self.top_trace_contact(ref, pin) for ref, pin in pads]
+                length = self.top_trace_length(net, points[0], points[-1])
                 self.assertLess(length, limit)
                 self.assertAlmostEqual(length, sum(
-                    planar_trace_length(self.board, net, a, b, top_only=True)
+                    self.top_trace_length(net, a, b)
                     for a, b in zip(points, points[1:])
                 ))
                 bias, input_pin = points[-2:]
-                self.assertEqual(bias[1][0], input_pin[1][0])
                 self.assertAlmostEqual(
-                    planar_trace_length(self.board, net, bias, input_pin, top_only=True),
-                    math.dist(bias[1], input_pin[1]),
+                    self.top_trace_length(net, bias, input_pin), math.dist(bias, input_pin),
                 )
+                if buffer == "U9":
+                    self.assertEqual(bias[0], input_pin[0])
 
-    def test_solenoid_buffer_aligns_with_r21_and_takes_enable_through_tp12(self):
+    def test_solenoid_buffer_routes_to_r21_and_takes_enable_through_tp12(self):
         led_tap = pad_center(self.footprints["R23"], "1")
-        pwm_input = pad_center(self.footprints["U12"], "2")
-        self.assertEqual(led_tap[0], pwm_input[0])
+        bias = self.top_trace_contact("R38", "1")
+        self.assertEqual(led_tap[0], bias[0])
         self.assertAlmostEqual(
-            planar_trace_length(self.board, "SOL_CMD", ("F.Cu", led_tap), ("F.Cu", pwm_input), top_only=True),
-            math.dist(led_tap, pwm_input),
+            self.top_trace_length("SOL_CMD", led_tap, bias), math.dist(led_tap, bias),
         )
         source = pad_center(self.footprints["U12"], "4")
         load = pad_center(self.footprints["R21"], "1")
+        output_length = self.top_trace_length("SOL_SAFE", source, load)
+        self.assertLess(output_length, 2.0)
         self.assertEqual(source[1], load[1])
-        self.assertLess(math.dist(source, load), 2.0)
-        self.assertAlmostEqual(
-            planar_trace_length(self.board, "SOL_SAFE", ("F.Cu", source), ("F.Cu", load), top_only=True),
-            math.dist(source, load),
-        )
+        self.assertAlmostEqual(output_length, math.dist(source, load))
         gate, probe, enable = (("F.Cu", pad_center(self.footprints[ref], pin))
                                for ref, pin in (("U10", "4"), ("TP12", "1"), ("U12", "1")))
         self.assertEqual(gate[1][1], enable[1][1])

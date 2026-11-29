@@ -736,23 +736,26 @@ on the left. Use `component-reference.svg` to locate components by designator.
 - **Interlock.** On L1, follow ACTUATOR_ARM from U2 pin 12 to U10 pin 2. Its
   diagonal into U10 has a 1.44 mm branch to the R35 pull-down. ESP_EN
   approaches pin 1 on the parallel diagonal. U10 pin 4 drives both
-  buffers. West of U10, the 3.45 mm enable trace
+  buffers. West of U10, the 6.06 mm enable trace
   runs straight through TP12 to U12 pin 1. East of U10, it passes through
-  the R36 pull-up pad on its way to U9 pin 1. All three ICs face the
-  same way. The motor command runs 7.41 mm from U2 pin 16 through
+  the R36 pull-up pad on its way to U9 pin 1. U12 pin 1 faces TP12.
+  The motor command runs 7.41 mm from U2 pin 16 through
   R37 pad 2 to U9 pin 2. The final 1.68 mm runs straight south from R37.
   The upper-left pad of U9 is pin 3. Its 0.75 mm trace runs left to the
   ground via that connects it to L2. The buffered output leaves pin 4
   toward the drivers’ shared ENN trace.
 - **Solenoid.** On L1, SOL_CMD leaves U2 pin 8 (GPIO32) and angles toward
   R23. The LED branch runs straight west through R23 to D6. The main trace
-  runs straight south past the R38 pull-down pad into U12 pin 2, a total
-  of 15.63 mm from GPIO32. U12 pin 4 connects straight west to R21 pad 1
-  in 1.65 mm. From R21 pad 2, SOL_ENABLE runs straight north through TP14
-  to the Q7 base, with a short branch west to R22. The ground end of R22
-  runs 1.77 mm diagonally to its via. The Q7 collector runs
-  straight up to R45, whose
-  other pad lines up with R33 pad 2 and Q6's gate. Between drain pins 7
+  runs straight south to R38, then turns 45° inside its signal pad and
+  lands on U12 pin 2. The routed length from GPIO32 to that landing is
+  15.27 mm. C31 sits directly below pin 5. Its two pads each run 0.90 mm
+  north to a via. The ground via meets L2, and the L3 supply via sits
+  directly on the 1.615 mm trace between C31 and pin 5. Pin 4 runs 1.78 mm straight west
+  to R21. From R21 pad 2, follow the same horizontal row west for 1.49 mm
+  to R22 or east for 3.12 mm through TP14 to the Q7 base. The Q7 trace
+  lands 0.38 mm south of the pad centre. C28's ground pad faces west,
+  leaving space for R22 beside R21. The Q7 collector runs straight up to
+  R45, whose other pad lines up with R33 pad 2 and Q6's gate. Between drain pins 7
   and 8, a 1.00 mm wide trace runs straight left to D4. Follow the wider
   trace down from D4 to J5 pin 1. A separate via beside the Q6 source bank connects directly
   to the continuous L3 12 V plane. C28 and C34 share a second local feed.
@@ -761,17 +764,20 @@ on the left. Use `component-reference.svg` to locate components by designator.
   pads on L1, then turns diagonally toward U6. Its final straight run
   passes between the pads of C23 and ends at U6 pin 14.
   The branch to U5 runs straight west from R10 between U9’s two pad rows,
-  then south and southwest to pin 14. The full 15.76 mm path stays on L1
+  then descends and enters pin 14 on a single southwest diagonal.
+  The full 15.17 mm path stays on L1
   over L2 ground. C39 sits below the UART with its supply pad in line with
   U9 pin 5 and the 3.3 V feed via.
   On L1, DRIVERS_DISABLE runs straight down from U9 pin 4 to the
   horizontal trace below the drivers.
-  Left leads to U5 pin 2. Right passes the R9
+  The left branch turns northwest and runs straight north beside C18
+  into U5 pin 2. The right branch passes the R9
   pull-up and TP5 on the way to U6 pin 2.
 - **X motor.** STEP and DIR leave U2 pins 10 and 11 toward the left and
   drop to L4. Each runs south and turns southeast toward U5. STEP
-  continues across its via to the R31 pull-down pad, then runs straight
-  down to pin 16. DIR rises in line with pin 19. U5 and U6 share a 90°
+  continues on the same diagonal across its via and through the R31
+  pull-down pad, then turns south into pin 16. The R31-to-pin trace is
+  2.41 mm. DIR rises in line with pin 19. U5 and U6 share a 90°
   rotation. Each driver centre sits 2.70 mm right and 12.30 mm above pin 1
   of its connector in component-side view.
   R17 and R18 sit west of U5 with both sense pads toward the driver and
@@ -781,9 +787,9 @@ on the left. Use `component-reference.svg` to locate components by designator.
   7.42 mm run to pin 4. X_A1 runs straight for 12.68 mm on L4 to pin 1.
   It lands 0.50 mm left of the hole centre with its full 0.70 mm width
   inside the pad. X_A2 bends toward pin 2.
-  C13 and C14 flank the shunts. C14 sits slightly farther west to clear
-  C31 and reach the L3 12 V feed. Below U5, C18 and C19 share a row.
-  Pins 4 and 5 fan out symmetrically to C18 over two 2.43 mm traces.
+  C13 and C14 flank the shunts. Above U5, R31 sits slightly higher than C14 and C16.
+  Below U5, C18 and C19 share a row.
+  Pins 4 and 5 fan out symmetrically to C18 over two 2.23 mm traces.
 - **Y motor.** STEP and DIR each run south on L4 and turn 45° toward U6.
   The STEP diagonal continues across its via to R32. Follow it to pin 16.
   DIR changes layers in line with pin 19 and runs straight into it for 1.45 mm. Below U6, pins 4 and 5
@@ -821,7 +827,7 @@ components and cables.
 
 C16 bypasses U5's 3.3 V digital I/O supply. The L3 supply via sits on
 the 1.64 mm trace between C16 and U5 pin 15, 0.825 mm from the capacitor.
-C16's ground pad connects directly to a ground via on its other side.
+C16's ground pad runs 1.00 mm north to its ground via, leaving room for the UART diagonal.
 Both traces are 0.30 mm wide. U5 takes motor power through its two 12 V
 supply pins.
 [TMC2209 datasheet, §§3 and 20.2][TMC2209 datasheet]
