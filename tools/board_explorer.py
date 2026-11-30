@@ -395,8 +395,46 @@ def routing_art(board, parts, capped_drills):
     art.append(captions)
     label_boxes = [box for labels in positions.values() for _, box in labels]
     a, b, c, d = bounds([(x, y, x + w, y + h), *hits.values(), *label_boxes])
-    art.set("viewBox", coords((a - 0.8, b - 0.8, c - a + 1.6, d - b + 1.6)))
-    return ET.tostring(art, encoding="unicode")
+    # Give both rulers the same clearance from the PCB, including any overhang.
+    inset = max(x - a, y - b) + 0.8
+    left, top = x - inset, y - inset
+    art.set("viewBox", coords((left, top, c + 0.8 - left, d + 0.8 - top)))
+    return art
+
+
+def routing_ruler(axis, origin, length, view_origin, view_length):
+    """Align ticks to the board viewBox, with tick heights and labels in CSS pixels."""
+    along, across = ("x", "y") if axis == "x" else ("y", "x")
+    svg = ET.Element(SVG + "svg", {
+        "class": f"ruler ruler-{axis}",
+        "role": "img",
+        "aria-label": f"{axis.upper()} ruler, 0 to {fmt(length)} millimetres",
+    })
+
+    def position(mm):
+        return f"{fmt(100 * (origin + mm - view_origin) / view_length)}%"
+
+    # The baseline faces the board. Longer ticks mark each 5 mm and 10 mm.
+    baseline = 30
+    # Match the outer ink edges of the top digits and the right-aligned side labels.
+    label_position = 15 if axis == "x" else 19
+    draw(svg, "line", **{
+        along + "1": position(0), along + "2": position(length),
+        across + "1": baseline, across + "2": baseline,
+    })
+    for mm in [*range(math.ceil(length)), length]:
+        endpoint = mm == 0 or mm == length
+        major = endpoint or mm % 10 == 0
+        tick = 9 if major else 6 if mm % 5 == 0 else 3
+        offset = position(mm)
+        draw(svg, "line", **{
+            along + "1": offset, along + "2": offset,
+            across + "1": baseline - tick, across + "2": baseline,
+        })
+        # Keep the exact edge dimension legible if it falls near a numbered tick.
+        if endpoint or (major and length - mm >= 6):
+            draw(svg, "text", **{along: offset, across: label_position}).text = fmt(mm)
+    return ET.tostring(svg, encoding="unicode")
 
 
 def schematic_html(schematic, folder, parts, pdf):
@@ -537,7 +575,9 @@ def write_board_pages(output, board, schematic, plots, capped_drills):
         extra_css="\n" + (UI / "schematic.css").read_text(encoding="utf-8"),
     )
 
-    _, _, width, height = board_bounds(board_edges(board))
+    x, y, width, height = board_bounds(board_edges(board))
+    art = routing_art(board, parts, capped_drills)
+    vx, vy, vw, vh = map(float, art.get("viewBox").split())
     write_page(
         "pcb-routing",
         "PCB routing",
@@ -549,7 +589,10 @@ def write_board_pages(output, board, schematic, plots, capped_drills):
   <span><i class="bottom-key"></i>Bottom copper</span>
   <span><i class="via-key"></i>Via</span>
 </span></figcaption>
-<div class="drawing">{routing_art(board, parts, capped_drills)}</div></figure>
+<div class="drawing"><span class="ruler-unit" aria-hidden="true">mm</span>
+{routing_ruler("x", x, width, vx, vw)}
+{routing_ruler("y", y, height, vy, vh)}
+{ET.tostring(art, encoding="unicode")}</div></figure>
 {bom_html(output / "assembly/purchase.csv", parts)}""",
         "<script>" + (UI / "routing.js").read_text(encoding="utf-8") + "</script>",
     )

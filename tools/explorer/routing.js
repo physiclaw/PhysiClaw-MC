@@ -213,8 +213,12 @@ board.addEventListener('focusin', event => {
 board.addEventListener('mousedown', event => {
   if (event.button === 0 && !modifiedClick(event)) event.preventDefault();
 });
-board.addEventListener('click', event => {
+document.querySelector('.drawing').addEventListener('click', event => {
   if (modifiedClick(event)) return;
+  if (!board.contains(event.target)) {
+    selectInPlace(null);
+    return;
+  }
   if (event.target.matches('.board-name')) {
     selectInPlace(document.getElementById(event.target.parentElement.dataset.ref));
     return;

@@ -8,7 +8,7 @@ from xml.etree import ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 with patch.object(sys, "path", [str(ROOT / "tools"), *sys.path]):
-    from board_explorer import SVG, footprint_pads, part_index, routing_art
+    from board_explorer import SVG, footprint_pads, part_index, routing_art, routing_ruler
     from kicad_board import Board
 
 
@@ -17,7 +17,7 @@ class RoutingPadTests(unittest.TestCase):
     def setUpClass(cls):
         board = Board(ROOT / "pcb/kicad/PCW-MC-01.kicad_pcb")
         cls.footprints = {fp.ref: fp for fp in board.footprints}
-        cls.art = ET.fromstring(routing_art(board, part_index(board), set()))
+        cls.art = routing_art(board, part_index(board), set())
         cls.by_id = {el.get("id"): el for el in cls.art.iter() if el.get("id")}
 
     def runs(self, net):
@@ -38,6 +38,23 @@ class RoutingPadTests(unittest.TestCase):
         selected = [g for g in legs if g.get("data-connection") == connection]
         self.assertEqual(sum(g.get("tabindex") == "0" for g in selected), 1)
         return {key for g in selected for key in g.get("data-ends").split()}
+
+    def test_board_clearance_matches_on_both_ruler_edges(self):
+        left, top, _, _ = map(float, self.art.get("viewBox").split())
+        board = self.art.find(SVG + 'rect[@class="substrate"]')
+        self.assertAlmostEqual(float(board.get("x")) - left, float(board.get("y")) - top)
+
+    def test_rulers_measure_from_the_board_edge_inside_a_padded_view(self):
+        for axis in ("x", "y"):
+            with self.subTest(axis=axis):
+                ruler = ET.fromstring(routing_ruler(axis, 100, 21.5, 96, 32))
+                baseline, *ticks = ruler.findall(SVG + "line")
+                offsets = [*range(22), 21.5]
+                expected = [f"{100 * (4 + mm) / 32:g}%" for mm in offsets]
+                self.assertEqual([t.get(axis + "1") for t in ticks], expected)
+                self.assertEqual(baseline.get(axis + "1"), expected[0])
+                self.assertEqual(baseline.get(axis + "2"), expected[-1])
+                self.assertEqual([t.text for t in ruler.findall(SVG + "text")], ["0", "10", "21.5"])
 
     def test_trace_geometry_keeps_the_physical_contacts_of_each_leg(self):
         def contacts(trace):

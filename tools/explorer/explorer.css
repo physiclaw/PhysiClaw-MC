@@ -54,7 +54,17 @@ h1,h2,p,figure{margin:0}
 .legend i{display:inline-block;width:19px;height:3px}
 .top-key{background:var(--copper-top)}.bottom-key{background:var(--copper-bottom)}
 .legend .via-key{width:9px;height:9px;border-radius:50%;border:2px solid var(--via-ring)}
-.drawing{padding:clamp(4px,1.2vw,16px);background:var(--drawing-paper)}
+.drawing{
+  --ruler-size:32px;
+  display:grid;grid-template-columns:var(--ruler-size) minmax(0,1fr);grid-template-rows:var(--ruler-size) auto;
+  padding:clamp(4px,1.2vw,16px);background:var(--drawing-paper)
+}
+.ruler-unit,.ruler text{font:11px var(--mono);color:var(--drawing-secondary);fill:currentColor}
+.ruler-unit{place-self:center}
+.ruler{display:block;width:100%;height:100%;min-height:0;overflow:visible;pointer-events:none}
+.ruler line{stroke:var(--drawing-outline);stroke-width:1}
+.ruler-x text{text-anchor:middle}
+.ruler-y text{text-anchor:end;dominant-baseline:central}
 .board{-webkit-tap-highlight-color:transparent;touch-action:manipulation;display:block;width:100%;height:auto}
 .substrate{fill:var(--board-surface);stroke:var(--drawing-outline);stroke-width:.09}
 .trace{fill:none;stroke-linecap:round;stroke-linejoin:round}.trace.top{stroke:var(--copper-top)}.trace.bottom{stroke:var(--copper-bottom)}
