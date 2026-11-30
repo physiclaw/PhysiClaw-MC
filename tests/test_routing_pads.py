@@ -126,18 +126,14 @@ class RoutingPadTests(unittest.TestCase):
             selection("GND", "pad-D4-1"), {("D4", "2"), ("Via", 103.4, 70.45)}
         )
 
-    def test_reset_supply_branch_reaches_three_pins_and_its_plane_via(self):
-        pins = {"pad-R2-0", "pad-U11-2", "pad-C33-0"}
-        legs = self.runs("V3V3")
-        branch = [
-            leg for leg in legs if pins.intersection(leg.get("data-ends").split())
-        ]
-        self.assertEqual(len(branch), 4)
-        self.assertEqual(len({leg.get("data-connection") for leg in branch}), 1)
-        contacts = self.connection_contacts("V3V3", "pad-R2-0")
+    def test_buck_output_selection_reaches_the_feedback_and_both_plane_vias(self):
+        pins = {"pad-L1-1", "pad-C4-0", "pad-C5-0", "pad-R43-0", "pad-C35-0"}
+        contacts = self.connection_contacts("V3V3", "pad-C5-0")
         self.assertEqual({end for end in contacts if end.startswith("pad-")}, pins)
-        (via,) = contacts - pins
-        self.assertEqual(self.describe_contact(via), ("Via", 108.6, 53.08))
+        self.assertEqual(
+            {self.describe_contact(end) for end in contacts - pins},
+            {("Via", 104.17, 63.43), ("Via", 105.27, 63.43)},
+        )
 
     def test_thermal_arrays_stay_visible_above_the_exposed_pad(self):
         for ref, count in (("U2", 12), ("U5", 16), ("U6", 16), ("J1", 0)):

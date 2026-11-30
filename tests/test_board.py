@@ -265,7 +265,9 @@ class PlacementGeometryTests(unittest.TestCase):
                 self.assertGreaterEqual(length, 10)
 
     def test_duplicate_switch_pads(self):
-        self.assertEqual(pad_center(self.footprints["SW1"], "1"), (106, 61.9))
+        switch = self.footprints["SW1"]
+        self.assertEqual(switch.xy, (115.45, 53.2))
+        self.assertAlmostEqual(math.dist(pad_center(switch, "1"), (115.45, 55.1)), 0)
 
     def test_rear_recovery_probes(self):
         io, ground = (self.footprints[ref].pads[0] for ref in ("TP1", "TP2"))
@@ -909,6 +911,8 @@ class PlacementGeometryTests(unittest.TestCase):
         # Equality includes the resistor axis, so a jog on either side also fails.
         self.assertAlmostEqual(copper + math.dist(sink, en), math.dist(reset, landing))
         self.assertLess(copper, 3.2)
+        esp_en = pad_center(self.footprints["U2"], "3")
+        self.assertLess(self.top_trace_length("ESP_EN", landing, esp_en), 8)
 
     def test_interlock_signals_stay_on_top(self):
         for net in INTERLOCK_SIGNALS:
@@ -1051,11 +1055,36 @@ class PlacementGeometryTests(unittest.TestCase):
                     at = (x, 50.51 + width * row / rows)
                     self.assertTrue(in_ground_fill(at, supply), at)
 
+    def test_buck_switch_and_output_capacitors_have_straight_power_paths(self):
+        for net, source, dest, axis, width in (
+            ("BUCK_SW", ("U1", "2"), ("L1", "1"), 1, 0.55),
+            ("V3V3", ("L1", "2"), ("C4", "1"), 0, 1.0),
+            ("V3V3", ("C4", "1"), ("C5", "1"), 1, 1.0),
+        ):
+            with self.subTest(source=source, dest=dest):
+                a, b = (pad_center(self.footprints[ref], pin) for ref, pin in (source, dest))
+                self.assertAlmostEqual(a[axis], b[axis])
+                self.assertLessEqual(math.dist(a, b), 4)
+                tracks = self.segments["F.Cu", net]
+                self.assertTrue(any(
+                    {tuple(values(t, "start")), tuple(values(t, "end"))} == {a, b}
+                    and values(t, "width")[0] >= width for t in tracks
+                ))
+
     def test_buck_feedback_senses_c5_and_returns_at_u1_on_top(self):
         def pad(ref, pin):
             return ("F.Cu", pad_center(self.footprints[ref], pin))
 
+        inductor = self.footprints["L1"]
+        self.assertLess(pad_center(inductor, "2")[0], pad_center(inductor, "1")[0])
         fb, = [p.net for p in self.footprints["U1"].pads if p.number == "4"]
+        fb_row = [pad(ref, pin)[1] for ref, pin in (
+            ("U1", "4"), ("R44", "1"), ("R43", "2"), ("C35", "2")
+        )]
+        for a, b in zip(fb_row, fb_row[1:]):
+            self.assertAlmostEqual(a[1], b[1])
+            self.assertLess(a[0], b[0])
+            self.assertAlmostEqual(self.top_trace_length(fb, a, b), b[0] - a[0])
         for net, start, end, max_length in (
             ("V3V3", pad("C5", "1"), pad("R43", "1"), 12),
             (fb, pad("U1", "4"), pad("R43", "2"), 6),

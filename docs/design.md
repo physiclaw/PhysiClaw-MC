@@ -602,7 +602,7 @@ was L1 (1,379 pieces). The PJ-102BH through-hole jack had 68 pieces.
 | Reference | Stocked ordering code | Compatibility with the board |
 | --- | --- | --- |
 | Q1, Q6 | UMW AO4407A, C2841482 | The −30 V P-channel MOSFET uses a 1.27 mm pitch SOP-8. Pins 1–3 are source, pin 4 is gate and pins 5–8 are drain. The AOS AO4407A (C16072) fits the same lands and pinout. [UMW datasheet][UMW AO4407A] · [AOS datasheet](https://www.aosmd.com/sites/default/files/res/datasheets/AO4407A.pdf) |
-| L1 | FEXL0550A-6R8M, C5378515 | 6.8 µH ±20%, 28.6 mΩ maximum DCR. The existing Bourns SRP5050FA footprint matches the 4.7 × 1.25 mm recommended lands and 2.0 mm gap. Both parts have a 5.5 × 5.3 × 4.8 mm nominal body. Allow 5.0 mm maximum part height for L1. The catalog pad 1 to pad 2 axis is 0°, giving 90° in the CPL. [Cjiang datasheet](https://datasheet.lcsc.com/datasheet/pdf/f40adaf039c1475297db7da23c31da4d.pdf) |
+| L1 | FEXL0550A-6R8M, C5378515 | 6.8 µH ±20%, 28.6 mΩ maximum DCR. The existing Bourns SRP5050FA footprint matches the 4.7 × 1.25 mm recommended lands and 2.0 mm gap. Both parts have a 5.5 × 5.3 × 4.8 mm nominal body. Allow 5.0 mm maximum part height for L1. The catalog pad 1 to pad 2 axis is 0°, giving 180° in the current CPL. [Cjiang datasheet](https://datasheet.lcsc.com/datasheet/pdf/f40adaf039c1475297db7da23c31da4d.pdf) |
 | C4, C5 | GRM21BR61A476ME15L, C124129 | The L and K suffixes identify reel size. Both contain the same 0805, 47 µF, 10 V X5R capacitor with the same DC-bias curve. [Murata datasheet](https://search.murata.co.jp/Ceramy/image/img/A01X/G101/ENG/GRM21BR61A476ME15-01A.pdf) |
 | R44 | RT0603BRD0722K1L, C723484 | 22.1 kΩ ±0.1%, 100 mW, ±25 ppm/°C, 0603. R43 is the matching 102 kΩ, 0.1% upper resistor (C861068). [Yageo datasheet](https://yageogroup.com/component-documentation/download/specsheet/RT0603BRD0722K1L) |
 
@@ -653,7 +653,7 @@ on the left. Use `component-reference.svg` to locate components by designator.
 | --- | --- | --- |
 | 12 V input and buck | From J1 on the right, follow F1 and Q1 to the 12 V plane. Pick up the supply at C2 beside U1 in the upper left. U1 feeds the inductor, then C4 and C5. | Power distribution uses the inner planes. |
 | USB-C and serial | Follow J2 D+/D− past the U3 shunt pads to the south edge of U4. The UART leaves the west side of U4. R28 sits beside the ESP32 TX pad. | TX and RX each make one 45° turn on L4 between their two vias. The A7–B7 crossover runs on L4 to the left of J2. A6–B6 uses L1 on the right. |
-| Reset and interlock | U11 pin 2 runs straight through R40 to SW1’s upper-right pad. From there, ESP_EN continues through TP9 to the ESP32 and branches south to U10. | BOOT_N runs straight beneath the LED feeds between Q4 and GPIO0. A separate branch reaches rear probe TP1. |
+| Reset and interlock | U11 pin 2 runs straight through R40 to SW1’s lower-right pad. From that landing ESP_EN reaches U2 pin 3 in 7.60 mm on top copper. TP9 branches at R3, and the interlock branch runs south to U10. | BOOT_N runs straight beneath the LED feeds between Q4 and GPIO0. A separate branch reaches rear probe TP1. |
 | Status lights | U2 pin 30 runs to R26 and R24 for D7 (IDLE). Pin 31 runs to R27 and R25 for D8 (ALARM). Both rows sit below and to the left of U4. | Both LED signals use L1 throughout. |
 | Solenoid | Follow U2 pin 8 through the interlock at U12, then R21, Q7 and Q6. From the Q6 drain bank, the wide trace runs left to D4 and J5 pin 1. The indicator branch runs right from pin 1 to R46, down to D9, then left to J5 pin 2. | The command and switched output stay on L1. |
 | Shared motor controls | The UART runs east from R10/R11 to U6 and west between U9’s pad rows, then down to U5 pin 14. From U9 pin 4, the disable line branches left to U5 and right past R9 and TP5 to U6. | Both shared motor controls stay on L1. |
@@ -670,15 +670,17 @@ on the left. Use `component-reference.svg` to locate components by designator.
   TP10 connects straight to the D2 cathode over 3.70 mm of top copper.
   The cathode reaches C1 through the
   L3 12 V plane, and two vias tie its anode to L2 ground. At U1, C2's
-  positive pad feeds VIN directly. C2 ground and U1 ground each have two
-  vias to L2. From U1 pin 2, a straight 2.18 mm trace, 0.55 mm wide, reaches
-  L1. From the inductor's switch-side land, the C3 branch turns once
-  onto a 45° diagonal to the capacitor. On the other side of L1,
-  a wide 3.3 V trace feeds C4 and C5. Two vias at
-  C5 feed the 3.3 V plane. A separate sense trace runs from C5 to R43 and
-  C35. Below U1, a straight trace joins the feedback ends of R44, R43 and
-  C35. The 6.62 mm ground return leaves R44 vertically and reaches U1 pin 1 on the top layer. A copper-pour keepout
-  isolates this return up to pin 1. R2 shares the reset supervisor’s plane feed. TP3 has its own via.
+  positive pad feeds VIN over 2.02 mm of top copper. C2 ground and U1 ground
+  each have two vias to L2. U1 pin 2 faces L1 across a straight 2.225 mm
+  switch trace, 0.55 mm wide. The bootstrap capacitor C3 branches north from
+  L1's switch-side land. The opposite land feeds a 1.00 mm trace straight
+  down to C4 and across to C5. The two capacitors share parallel 3.3 V and
+  ground connections. Two vias at C5 feed the 3.3 V plane, and a separate
+  sense trace leaves the positive pad for R43 and C35. On U1's right, the FB
+  pin, R44, R43 and C35 share one straight trace. R44 has a 6.49 mm top-layer
+  ground return to U1 pin 1. A copper-pour keepout isolates this return up
+  to pin 1. TP3 (3.3 V) and TP4 (GND) sit together between the upper-left
+  mounting hole and RESET. R2, U11 and TP3 each have a local 3.3 V plane feed.
 - **Planes and returns.** L2 is a continuous ground plane. On L3, the
   12 V zone fills the area outside the 3.3 V and ground zones. Each
   supply forms one continuous region. Three ground regions connect to L2.
@@ -725,7 +727,7 @@ on the left. Use `component-reference.svg` to locate components by designator.
   From Q3, follow ESP_EN across the upper end of U2 to its EN pin. On
   the left, U11 pin 2 reaches R40 over 1.49 mm of copper. The trace from
   R40 continues on the same axis for 1.59 mm and lands 0.40 mm east of the
-  switch pad center. C33 sits 1.85 mm of trace from
+  switch pad center. C33 sits 2.56 mm of trace from
   the U11 supply pin. The rear recovery pads TP1 (IO0) and TP2 (GND)
   are 2.50 mm apart. Q4 reaches the upper BOOT_N via on one diagonal. The
   6.005 mm vertical L4 crossover runs over the eastern L3 ground region.
@@ -951,7 +953,7 @@ matches the PCB identified in the IC audit. A subsequent working-tree edit
 changed the legends on both sides. Factory approval and first-article inspection
 are pending.
 
-| Check | Result on the current order files |
+| Check | Result on the audited order files |
 | --- | --- |
 | Copper and vias | Narrowest routed track 0.150 mm, project clearance 0.150 mm, copper edge setback 0.50 mm. The smallest routed via has a 0.30 mm drill and 0.60 mm land. The closest two drill edges are 0.264 mm apart. JLC lists 0.09/0.09 mm track/space for 1 oz multilayer copper and 0.20 mm between via drills. [JLC China fabrication limits](https://www.jlc.com/portal/vtechnology.html) |
 | Drills and outline | Closed single-board outline, 241 plated holes including seven slots, and two non-plated locating holes. The narrowest plated slots are J2’s 0.60 × 1.20 mm slots with a 0.20 mm nominal ring. JLC’s multilayer slot minima are 0.35 × 0.70 mm. [JLC China fabrication limits](https://www.jlc.com/portal/vtechnology.html) |
@@ -959,10 +961,10 @@ are pending.
 | Fabrication options | The fill layer, drill file and coordinate list agree on all 44 thermal holes. Quote epoxy fill, planarization and copper caps on both faces at U2 (12), U5 (16) and U6 (16). Confirm the JLC04161H-7628 stack and production impedance coupons for 90 Ω differential on L1 and 45 Ω single-ended on L4, both ±10%. [Fabrication requirements](../manufacturing/process.md#bare-board-fabrication) |
 
 **Panel separation.** JLC China specifies 5 mm from a V-score to a component.
-Twelve nominal SMT body outlines in the revised layout fall inside that band along the upper rail.
-U2 is 0.500 mm from the score, L1 is 0.550 mm away and ceramic capacitor C4
-is 0.950 mm away. The other nine are C6, C7, C5, Q3, R7, C38, R3, C8
-and C33. All SMT bodies clear the lower score by at least 5 mm.
+With RESET at the upper edge, nine nominal SMT body outlines fall inside
+the 5 mm band. U2 is 0.50 mm from the upper score and SW1 is 0.60 mm away.
+The other seven are C6, C7, Q3, R7, C38, R3 and C8.
+All SMT bodies clear the lower score by at least 5 mm.
 Request a routed upper edge with temporary tabs in clear areas and verify
 tool access and the finished outline on the revised panel drawing.
 [JLC China SMT design rules, V-cut](https://www.jlc.com/portal/q7i64042.html)

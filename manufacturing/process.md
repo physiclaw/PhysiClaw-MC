@@ -119,14 +119,14 @@ catalog orientation in `manufacturing/jlc-parts.csv`. Save the approved
 preview with the lot.
 [JLC placement FAQ]
 
-- **U1 TPS54302DDCR.** In the board top view, pin 1 is the upper-right land
-  at (116.400, −57.000) mm. The C311983 catalog pad axis gives 180° in
+- **U1 TPS54302DDCR.** In the board top view, pin 1 is the upper-left land
+  at (108.100, −59.620) mm. The C311983 catalog pad axis gives 270° in
   the CPL. Confirm the pin-1 mark in the assembly preview. The six copper
   and paste lands measure 1.10 × 0.60 mm. The 1.20 × 0.70 mm mask openings
   give 0.05 mm clearance per edge and a 0.25 mm mask web between pins.
-- **L1 and C2.** The CPL places L1 at 90° and C2 at 270°. From above,
-  L1’s two wide terminations run left-to-right and C2’s long body axis
-  runs top-to-bottom. Allow 5.0 mm height above the PCB for L1.
+- **L1 and C2.** The CPL places L1 at 180° and C2 at 270°. From above,
+  L1’s 3.3 V termination faces left and C2’s long body axis runs top-to-bottom.
+  Allow 5.0 mm height above the PCB for L1.
 - **ICs.** Check the U3 USON pin-1 mark (D−, 270° CPL) and the U4 QFN24 pin-1 mark (90° CPL) against the placement review. Check U5 and U6 at 0°. Both C23654 buffers, U9 and U12, use 180° CPL.
 
 - **Q1 and Q6.** Fit UMW AO4407A (`C2841482`) at both positions. The
