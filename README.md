@@ -16,8 +16,10 @@ qualification are pending.
 
 ## Generate the manufacturing files
 
-Install [KiCad 10 or newer], [uv], and GNU Make. On Windows, install GNU Make with
-`choco install make` if it is missing, then open a new terminal.
+Install [KiCad 10 or newer], [uv], GNU Make, and Poppler (`pdftocairo`).
+On macOS, use `brew install poppler`. On Debian or Ubuntu, install
+`poppler-utils`. On Windows, use `choco install make poppler`, then open a
+new terminal.
 
 The build checks `PATH` and the standard KiCad 10 installation paths on macOS
 and Windows. For a different installation, set `KICAD_CLI` to the executable's
@@ -44,16 +46,19 @@ For offline builds, run `uv sync --locked` once while online, then use
 
 ### Review the PCB
 
-`make build` generates two offline pages. Keep them together when copying them so
+`make build` generates two light-themed offline pages. Keep them together when copying them so
 the links between schematic symbols and PCB footprints work.
 
-- **`build/schematic.html`** shows all nine KiCad sheets in order. Choose
-  **Print schematic** to print one sheet per landscape A4 page.
-- **`build/pcb-routing.html`** shows both copper layers above the bill of materials.
-  Select a connector name, footprint, or BOM reference for specifications and a
-  JLCPCB link. Select a trace or connector pin to follow its wiring across branches
-  and layer changes. Ground and power-plane traces show their local connection.
-  Select a pin in the connection list to locate it on the highlighted route.
+- **`build/schematic.html`** and **`build/schematic.pdf`** use KiCad’s native
+  colors, drawing frames, and title blocks. Printing the HTML gives one
+  landscape A4 page per sheet.
+- **`build/pcb-routing.html`** shows both copper layers. Hover to highlight a wire,
+  then click or tap to see its connected pins and components. Click or tap again
+  at the same spot to cycle through nearby wires. Plane connections stop at the
+  local pad or via. Click empty board space or press Escape to clear the highlight.
+  Select a connector name, footprint, or BOM reference to highlight the package
+  and its reference. With a footprint selected, **Bill of materials** jumps to
+  its entry. The BOM lists specifications, part numbers, and JLCPCB links.
 
 Open the [中文互动图解](docs/pcb-guide/index.html) in a browser to explore the
 nine circuit areas. Select a component label to compare its routed footprint

@@ -1,18 +1,19 @@
 """Refresh the inline KiCad artwork and component index in the standalone HTML."""
 
+import base64
 import csv
 import math
-import re
+import subprocess
+from collections import defaultdict
 from html import escape
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from board_data import read_guide_parts, ref_key
-from board_routes import board_routes, trace_connections
+from board_routes import board_routes, pad_id, trace_connections
 from inspection_views import SVG, board_bounds, board_edges, draw, stroke_boxes
 from kicad_board import children, loads, rotate, values
 from routing_labels import area, bounds, routing_labels
-from schematic_svg import read_sheets
 
 ROOT = Path(__file__).resolve().parents[1]
 UI = ROOT / "tools/explorer"
@@ -60,26 +61,6 @@ PARTS = {
     "SW1": ("Reset switch", "Momentary, normally open · 5.1 × 5.1 mm"),
 }
 RATINGS = {ref: info for group, info in PARTS.items() for ref in group.split()}
-BOARD_NAMES = {
-    "U2": ("ESP 32", 0, -4.7),
-    "J1": ("12V input", 6.4, 0),
-    "J2": ("USB-C", 1.5, 2.25),
-    "J3": ("X motor", 0, 0),
-    "J4": ("Y motor", 0, 0),
-    "J5": ("Solenoid", 0, 2.5),
-}
-# Map KiCad plot inks to the same drawing palette used by the inline PCB and legend.
-SCHEMATIC_COLOURS = {
-    "#840000": "var(--drawing-ink)",  # Symbol outlines and net labels
-    "#A90000": "var(--copper-top)",  # Pin numbers
-    "#006464": "var(--drawing-secondary)",  # Pin names and component values
-    "#FFFFC2": "var(--symbol-fill)",
-    "#009600": "var(--sheet-wire)",  # Wires and junctions
-    "#0000C2": "var(--drawing-secondary)",  # Sheet notes
-    "#000084": "var(--symbol-link)",
-    "#000000": "var(--drawing-ink)",
-    "#183C39": "var(--drawing-ink)",  # Native text without a KiCad stroke colour
-}
 
 
 def fmt(v):
@@ -110,6 +91,36 @@ def pad_rect(parent, pad, size, radius, **attrs):
     )
 
 
+def fab_line_contours(lines):
+    """Walk the faces of a fabrication outline, even when strokes meet at a corner."""
+    neighbors = defaultdict(set)
+    for a, b in lines:
+        neighbors[a].add(b)
+        neighbors[b].add(a)
+    around = {
+        p: sorted(adjacent, key=lambda q: math.atan2(q[1] - p[1], q[0] - p[0]))
+        for p, adjacent in neighbors.items()
+    }
+    visited = set()
+    for start, adjacent in around.items():
+        for end in adjacent:
+            if (start, end) in visited:
+                continue
+            a, b = start, end
+            contour = []
+            while (a, b) not in visited:
+                visited.add((a, b))
+                contour.append(a)
+                turns = around[b]
+                a, b = b, turns[turns.index(a) - 1]
+            yield contour
+
+
+def contour_area(points):
+    edges = zip(points, points[1:] + points[:1])
+    return abs(sum(x * v - y * u for (x, y), (u, v) in edges)) / 2
+
+
 def package_art(node, fp, group):
     """Use actual fabrication outlines, including rotated, off-centre connectors."""
     side = fp.layer[0]
@@ -120,6 +131,7 @@ def package_art(node, fp, group):
         transform=f"translate({coords(fp.xy)}) rotate({fmt(-fp.angle)})",
     )
     strokes = []
+    lines, contours = [], []
     for item in node:
         if not isinstance(item, list) or not str(item[0]).startswith("fp_"):
             continue
@@ -131,6 +143,7 @@ def package_art(node, fp, group):
             points = [a, b]
             if kind == "fp_line":
                 draw(art, "path", d=f"M{coords(a)}L{coords(b)}")
+                lines.append((tuple(a), tuple(b)))
             else:
                 points = [a, (a[0], b[1]), b, (b[0], a[1]), a]
                 rect(
@@ -161,10 +174,25 @@ def package_art(node, fp, group):
         else:
             raise ValueError(f"Unsupported fabrication geometry: {kind}")
 
+        if kind != "fp_line":
+            contours.append(points)
         corners = [rotate(*point, fp.angle) for point in points]
         board_points = [(fp.xy[0] + u, fp.xy[1] + v) for u, v in corners]
         strokes.extend(stroke_boxes(board_points, 0.14))
-    return strokes
+    # Internal markings, screw heads and polarity symbols are smaller than the housing.
+    contours.extend(fab_line_contours(lines))
+    body = max(contours, key=contour_area, default=None)
+    overlay = None
+    if body and contour_area(body) > 1e-6:
+        overlay = ET.Element(
+            SVG + "polygon",
+            {
+                "class": "package-body",
+                "transform": art.get("transform"),
+                "points": " ".join(coords(p) for p in body),
+            },
+        )
+    return strokes, overlay
 
 
 def pad_bounds(pad, size):
@@ -183,8 +211,8 @@ def pad_bounds(pad, size):
     )
 
 
-def footprint_pads(group, pads, capped_drills):
-    """Paint continuous copper lands first, then the drill features visible on them."""
+def footprint_pads(group, pads, capped_drills, package_body=None):
+    """Stack lands, the optional translucent body, and the visible drill features."""
     boxes = []
     copper = [
         (i, p) for i, p in enumerate(pads) if p.on_layer("F.Cu") or p.on_layer("B.Cu")
@@ -200,10 +228,12 @@ def footprint_pads(group, pads, capped_drills):
             pad.radius,
             data_net=pad.net,
             data_pin=pad.number,
-            id=f"pad-{group.get('data-ref')}-{i}",
+            id=pad_id(group.get("data-ref"), i),
             **{"class": "land"},
         )
         boxes.append(pad_bounds(pad, pad.size))
+    if package_body is not None:
+        group.append(package_body)
     for pad in pads:
         diameter, height = pad.drill
         if not diameter:
@@ -241,15 +271,21 @@ def routing_art(board, parts, capped_drills):
         raise ValueError("Routed arcs need a matching SVG arc.")
     routes, markers = board_routes(board)
     connections = trace_connections(board, routes)
+    branch_refs = defaultdict(set)
     for i, route in enumerate(routes):
+        connection = connections[i]
+        branch_refs[connection].update(
+            end.removeprefix("pad-").rsplit("-", 1)[0]
+            for end in route.ends if end.startswith("pad-")
+        )
         side = "top" if route.layer == "F.Cu" else "bottom"
         group = draw(
             art,
             "g",
             data_net=route.net,
-            data_connection=connections[i],
+            data_connection=connection,
             data_ends=" ".join(route.ends),
-            **({"role": "button", "tabindex": "0"} if i == connections[i] else {}),
+            **({"role": "button", "tabindex": "0"} if i == connection else {}),
             **{"class": "trace " + side},
         )
         for start, end, width in route.segments:
@@ -304,9 +340,11 @@ def routing_art(board, parts, capped_drills):
         children(board.tree, "footprint"), board.footprints, strict=True
     ):
         g = draw(art, "g", data_ref=fp.ref, **{"class": "footprint"})
-        strokes = package_art(node, fp, g)
+        strokes, package_body = package_art(node, fp, g)
         artwork.extend(strokes)
-        lands = footprint_pads(g, fp.pads, capped_drills)
+        lands = footprint_pads(
+            g, fp.pads, capped_drills, package_body if fp.ref in parts else None
+        )
         artwork.extend(lands)
         physical_contacts.extend(lands)
         if strokes or lands:
@@ -314,18 +352,17 @@ def routing_art(board, parts, capped_drills):
         if fp.ref not in parts:
             continue
         footprints[fp.ref] = g
-        _, dx, dy = BOARD_NAMES.get(fp.ref, ("", 0, 0))
-        anchors[fp.ref] = fp.xy[0] + dx, fp.xy[1] + dy
+        anchors[fp.ref] = fp.xy
         hits[fp.ref] = bounds([bodies[fp.ref], *lands])
 
     positions = routing_labels(
         anchors,
-        {ref: name for ref, (name, _, _) in BOARD_NAMES.items()},
         bodies,
         hits,
         artwork,
         physical_contacts,
         (x - 3, y - 3, x + w + 3, y + h + 3),
+        branch_refs.values(),
     )
     captions = ET.Element(SVG + "g", {"aria-hidden": "true"})
     # Draw smaller hit areas last when neighbours share a touch margin.
@@ -362,78 +399,55 @@ def routing_art(board, parts, capped_drills):
     return ET.tostring(art, encoding="unicode")
 
 
-SHEETS = (
-    "System overview",
-    "Power supply",
-    "ESP32 and reset",
-    "USB programming",
-    "X motor driver",
-    "Y motor driver",
-    "Solenoid output",
-    "Status indicators",
-    "Actuator interlock",
-)
+def schematic_html(schematic, folder, parts, pdf):
+    sheets = {}
+    for path in folder.glob("*.svg"):
+        art = ET.parse(path).getroot()
+        labels = [node.text or "" for node in art.iter(SVG + "text")]
+        page = int(next(s for s in labels if s.startswith("Id: "))[4:].split("/")[0])
+        sheet_path = next(s for s in labels if s.startswith("Sheet: "))
+        name = sheet_path.removeprefix("Sheet: ").strip("/") or "System overview"
+        # An SVG title becomes a tooltip over the entire drawing.
+        art.remove(art.find(SVG + "title"))
+        sheets[page] = name, art
 
-
-def schematic_html(project, folder, board_label):
-    sheets = read_sheets(project, folder, include_overview=True)
-    root = loads((project / "PCW-MC-01.kicad_sch").read_text(encoding="utf-8"))
-    for sheet in children(root, "sheet"):
-        filename = next(
-            p[2] for p in children(sheet, "property") if p[1] == "Sheetfile"
-        )
-        page = int(filename.split("/")[-1][:2]) + 1
-        jump = draw(
-            sheets[1][0], "a", href=f"#sheet-{page}", aria_label=SHEETS[page - 1]
-        )
-        rect(
-            jump,
-            *values(sheet, "at"),
-            *values(sheet, "size"),
-            **{"class": "sheet-link"},
-        )
-    sections = []
-    for page, (art, symbols, _) in sheets.items():
-        art.attrib.pop("id", None)
-        title = SHEETS[page - 1]
-        for parent in list(art.iter()):
-            for attr in ("style", "fill", "stroke"):
-                if value := parent.get(attr):
-                    parent.set(
-                        attr,
-                        re.sub(
-                            r"#[0-9A-Fa-f]{6}",
-                            lambda m: SCHEMATIC_COLOURS.get(m[0].upper(), m[0]),
-                            value,
-                        ),
-                    )
-            for index, node in enumerate(parent):
-                if node.tag != SVG + "text":
+        # KiCad draws each label twice: searchable text followed by its visible glyphs.
+        for group in art.iter(SVG + "g"):
+            for i, node in enumerate(group):
+                if node.tag != SVG + "text" or node.text not in parts:
                     continue
-                node.set(
-                    "font-size", fmt(max(1.85, float(node.get("font-size")) * 1.25))
+                ref = node.text
+                link = ET.Element(
+                    SVG + "a", {"href": f"pcb-routing.html#{ref}", "aria-label": f"{ref} on PCB"}
                 )
-                if node.text in symbols:
-                    ref = node.text
-                    link = ET.Element(
-                        SVG + "a",
-                        {
-                            "href": f"pcb-routing.html#{ref}",
-                            "aria-label": f"{ref} on PCB",
-                        },
-                    )
-                    parent[index] = link
-                    node.set("class", "symbol-ref")
-                    link.append(node)
-        svg = ET.Element(SVG + "svg", {"viewBox": "0 0 297 210", "aria-label": title})
-        draw(svg, "title").text = title
-        svg.append(art)
+                end = i + 1
+                if end < len(group) and group[end].get("class") == "stroked-text":
+                    end += 1
+                link.extend(group[i:end])
+                group[i:end] = [link]
+
+    root = loads(schematic.read_text(encoding="utf-8"))
+    _, overview = sheets[1]
+    for sheet in children(root, "sheet"):
+        instances = children(sheet, "instances")[0]
+        project_node = children(instances, "project")[0]
+        page = int(values(children(project_node, "path")[0], "page")[0])
+        name, _ = sheets[page]
+        jump = draw(overview, "a", href=f"#sheet-{page}", aria_label=name)
+        rect(jump, *values(sheet, "at"), *values(sheet, "size"), fill="transparent", stroke="none")
+
+    sections = []
+    for index, (page, (name, art)) in enumerate(sorted(sheets.items()), 1):
+        # KiCad's PDF and SVG exporters position active-low pin overbars differently.
+        # Print the PDF's own vector artwork, keeping each page's glyph IDs private.
+        printed = subprocess.check_output(
+            ["pdftocairo", "-f", str(index), "-l", str(index), "-svg", pdf, "-"]
+        )
+        src = base64.b64encode(printed).decode("ascii")
         sections.append(
-            f'<section class="sheet" id="sheet-{page}" aria-labelledby="title-{page}">'
-            f'<h2 id="title-{page}">{title}</h2>'
-            f'<div class="sheet-drawing">{ET.tostring(svg, encoding="unicode")}</div>'
-            f'<footer class="sheet-footer"><span>{board_label}</span>'
-            f"<span>{page:02} / {len(sheets):02}</span></footer></section>"
+            f'<section class="sheet" id="sheet-{page}" aria-label="{escape(name)}">'
+            f'{ET.tostring(art, encoding="unicode")}'
+            f'<img class="print-sheet" alt="" src="data:image/svg+xml;base64,{src}"></section>'
         )
     return "\n".join(sections)
 
@@ -476,35 +490,31 @@ def bom_html(purchase, parts):
             f'<a id="bom-{escape(ref)}" href="#{escape(ref)}">{escape(ref)}</a>'
             for ref in refs
         )
+        package = row["Package"].replace("插件", "Through-hole").replace("Plugin", "Through-hole")
+        package = ", ".join(field.strip() for field in package.split(","))
         body.append(
-            f'<tr><th scope="row">{links}</th><td>{int(row["Quantity"])}</td>'
-            f'<td><strong class="part-name">{escape(part["name"])}</strong>'
-            f'<div class="part-spec">{escape(part["spec"])}</div></td>'
-            f"<td>{escape(row['MPN'])}</td>"
-            f"<td>{escape(row['Package'])}<div>{escape(row['Process'])}</div></td>"
-            f'<td><a class="part-source" href="https://jlcpcb.com/partdetail/{code}">{code}</a></td></tr>'
+            f'<tr><th scope="row" class="component">{escape(part["name"])}'
+            f'<span class="part-detail">{escape(part["spec"])}</span></th>'
+            f'<td class="refs" data-label="References">{links}</td>'
+            f'<td class="qty" data-label="Qty">{int(row["Quantity"])}</td>'
+            f'<td class="mpn" data-label="Part number">{escape(row["MPN"])}'
+            f'<span class="part-detail">{escape(package)} · {escape(row["Process"])}</span></td>'
+            f'<td class="source" data-label="JLCPCB"><a href="https://jlcpcb.com/partdetail/{code}">{code}</a></td></tr>'
         )
-    headings = (
-        "References",
-        "Qty",
-        "Component",
-        "Manufacturer part number",
-        "Package",
-        "JLCPCB",
-    )
+    headings = ("Component", "References", "Qty", "Part number and package", "JLCPCB")
     return (
-        '<section class="bom" aria-labelledby="bom-title"><h2 id="bom-title">Bill of materials</h2>'
+        '<section class="bom" id="parts" aria-labelledby="bom-title">'
+        '<h2 id="bom-title">Bill of materials</h2>'
         f'<p class="metadata">{len(parts)} fitted components · {len(rows)} distinct parts</p>'
-        '<div class="bom-scroll" tabindex="0" aria-label="Bill of materials table">'
-        '<table aria-labelledby="bom-title"><thead><tr>'
+        '<table id="bom-table" aria-labelledby="bom-title"><thead><tr>'
         + "".join(f'<th scope="col">{heading}</th>' for heading in headings)
         + "</tr></thead><tbody>"
         + "".join(body)
-        + "</tbody></table></div></section>"
+        + "</tbody></table></section>"
     )
 
 
-def write_board_pages(output, board, project, plots, capped_drills):
+def write_board_pages(output, board, schematic, plots, capped_drills):
     ET.register_namespace("", SVG[1:-1])
     parts = part_index(board)
     template = (UI / "page.html").read_text(encoding="utf-8")
@@ -514,58 +524,32 @@ def write_board_pages(output, board, project, plots, capped_drills):
     board_label = f"{board_name} · Rev {revision}"
     css = (UI / "explorer.css").read_text(encoding="utf-8")
 
-    def write_page(view, title, meta, content, script, *, extra_css="", action=""):
-        tokens = {
-            "VIEW": view,
-            "TITLE": title,
-            "META": meta,
-            "BOARD_LABEL": board_label,
-            "CONTENT": content,
-            "SCRIPT": script,
-            "CSS": css + extra_css,
-            "PRINT_ACTION": action,
-            "SCHEM_CURRENT": 'aria-current="page"' if view == "schematic" else "",
-            "PCB_CURRENT": 'aria-current="page"' if view == "pcb-routing" else "",
-        }
-        html = re.sub(r"@@([A-Z_]+)@@", lambda match: tokens[match[1]], template)
+    def write_page(view, title, content, script="", *, extra_css=""):
+        html = template.format(
+            view=view, title=title, css=css + extra_css, content=content, script=script
+        )
         (output / f"{view}.html").write_text(html, encoding="utf-8", newline="\n")
 
-    # Trim the schematic printer margins to use the available reading width.
-    crop = """<script>
-for (const svg of document.querySelectorAll('.sheet svg')) {
-  const box = svg.querySelector('g').getBBox();
-  svg.setAttribute('viewBox', [box.x-3, box.y-3, box.width+6, box.height+6].join(' '));
-}
-</script>"""
     write_page(
         "schematic",
         "Motion controller schematic",
-        f"{len(SHEETS)} sheets",
-        schematic_html(project, plots, board_label),
-        crop,
+        schematic_html(schematic, plots, parts, output / "schematic.pdf"),
         extra_css="\n" + (UI / "schematic.css").read_text(encoding="utf-8"),
-        action='<button class="print-schematic" type="button" onclick="window.print()">Print schematic</button>',
     )
 
     _, _, width, height = board_bounds(board_edges(board))
     write_page(
         "pcb-routing",
         "PCB routing",
-        f"{width:g} × {height:g} mm · Component-side view",
-        f"""<div class="legend">
+        f"""<div class="routing-intro"><h1>PCB routing</h1>
+<p class="board-meta"><span>{board_label}</span><span>{width:g} × {height:g} mm</span><a href="#parts">Bill of materials <span aria-hidden="true">↓</span></a></p></div>
+<figure class="routing-figure" aria-labelledby="board-view">
+<figcaption><strong id="board-view">Component-side view</strong><span class="legend">
   <span><i class="top-key"></i>Top copper</span>
   <span><i class="bottom-key"></i>Bottom copper</span>
   <span><i class="via-key"></i>Via</span>
-  <span><i class="cap-key"></i>Filled and capped thermal via</span>
-</div>
-<figure class="routing-figure">
-  <div class="route-scroll" tabindex="0" aria-label="Board routing drawing">{routing_art(board, parts, capped_drills)}</div>
-  <figcaption class="net-readout" role="status" hidden>
-    <div class="net-ident"><strong class="net-name"></strong><span class="route-layer"></span></div>
-    <div class="net-endpoints"></div>
-    <button type="button" class="clear-net" aria-label="Clear selection">×</button>
-  </figcaption>
-</figure>
+</span></figcaption>
+<div class="drawing">{routing_art(board, parts, capped_drills)}</div></figure>
 {bom_html(output / "assembly/purchase.csv", parts)}""",
         "<script>" + (UI / "routing.js").read_text(encoding="utf-8") + "</script>",
     )

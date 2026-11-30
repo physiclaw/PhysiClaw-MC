@@ -409,6 +409,7 @@ def build(work, *, verbose=False):
         if default_cli and default_cli.is_file():
             cli = str(default_cli)
     require(cli, "Put KiCad 10 or newer on PATH, or set KICAD_CLI to its executable.")
+    require(shutil.which("pdftocairo"), "Install Poppler and put pdftocairo on PATH.")
     env = kicad_environment(shutil.which(cli) or cli, work)
 
     def run(*args, capture=False):
@@ -541,9 +542,9 @@ def build(work, *, verbose=False):
           f"{counts['filled_and_capped']} filled and capped vias", flush=True)
 
     stage(3, "Generate review drawings and 3D views")
-    run("sch", "export", "pdf", "--black-and-white", "-o", review / "schematic.pdf", sch)
     plots = work / "schematic-svg"
-    run("sch", "export", "svg", "--exclude-drawing-sheet", "--no-background-color", "-o", plots, sch)
+    for kind, dest in (("pdf", review / "schematic.pdf"), ("svg", plots)):
+        run("sch", "export", kind, "--theme", "_builtin_default", "-o", dest, sch)
     step = review / f"{BOARD}-bare-board.step"
     step_options = ()
     if platform.system() == "Darwin":
@@ -556,7 +557,7 @@ def build(work, *, verbose=False):
     capped_drills = read_capped_drills(fill_and_cap)
     pcb_views(board, pcb, work, view, cam, capped_drills, assy,
               dist / f"{DIST_PREFIX}-panel.jpg", run)
-    write_board_pages(review, board, cad, plots, capped_drills)
+    write_board_pages(review, board, sch, plots, capped_drills)
     shutil.copyfile(ROOT / "manufacturing/process.md", review / "process.md")
     shutil.copyfile(ROOT / firmware_config, review / firmware_config)
     shutil.copyfile(ROOT / "LICENSE", review / "LICENSE")
@@ -582,7 +583,6 @@ def build(work, *, verbose=False):
         "tools/routing_labels.py",
         "tools/board_routes.py",
         "tools/explorer/routing.js",
-        "tools/schematic_svg.py",
         "tools/explorer/page.html",
         "tools/explorer/explorer.css",
         "tools/explorer/schematic.css",
@@ -652,7 +652,7 @@ def main():
     except subprocess.CalledProcessError as error:
         operation = " ".join(arg for arg in error.cmd[1:4] if not arg.startswith("-"))
         raise SystemExit(
-            f"Build failed. KiCad {operation} exited with status {error.returncode}."
+            f"Build failed. {Path(error.cmd[0]).stem} {operation} exited with status {error.returncode}."
         ) from None
     except (OSError, RuntimeError, ValueError) as error:
         raise SystemExit(f"Build failed. {error}") from None

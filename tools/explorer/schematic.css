@@ -1,77 +1,30 @@
 @page {size:A4 landscape;margin:0}
 
-.schematic {
-  width:min(calc(100% - 32px),297mm);
-  padding-inline:0;
-}
-.schematic > .metadata {
-  display:flex;
-  flex-wrap:wrap;
-  align-items:center;
-  justify-content:space-between;
-  gap:8px 16px;
-}
-.print-schematic {
-  font:inherit;
-  color:var(--ink);
-  background:var(--surface);
-  border:1px solid var(--line);
-  border-radius:5px;
-  padding:5px 10px;
-  cursor:pointer;
-}
-.print-schematic:hover {border-color:var(--muted)}
-.print-schematic:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
-
-.sheet {
-  width:100%;
-  aspect-ratio:297 / 210;
-  display:grid;
-  grid-template-rows:auto minmax(0,1fr) auto;
-  gap:clamp(4px,1.5vw,5mm);
-  padding:4.04% 5.39% 2.36%;
-  margin:0 auto 8mm;
-  scroll-margin-top:12px;
-  background:var(--drawing-paper);
-  outline:1px solid var(--line);
-}
-.sheet h2 {
-  font:550 clamp(.86rem,1.8vw,13pt)/1.2 var(--sans);
-  color:var(--accent);
-}
-.sheet-drawing {min-width:0;min-height:0}
-.sheet svg {display:block;width:100%;height:100%}
-.sheet text {font-family:Arial,Helvetica,sans-serif}
-.sheet .symbol-ref {font-weight:bold;fill:var(--symbol-link)}
-.sheet a:is(:hover,:focus-visible) .symbol-ref {text-decoration:underline;fill:var(--selection-ink)}
-.sheet-link {fill:transparent}
-.sheet a:is(:hover,:focus-visible) .sheet-link {stroke:var(--selection-ink);stroke-width:.25}
-.sheet-footer {
-  display:flex;
-  align-items:center;
-  gap:1em;
-  color:var(--muted);
-  font:clamp(.62rem,1.2vw,9pt)/1.25 var(--mono);
-}
-.sheet-footer::after {content:"";order:1;flex:1;border-top:1px solid var(--line)}
-.sheet-footer span:last-child {order:2}
+.schematic {width:min(100%,297mm);padding:0}
+.sheet + .sheet {margin-top:8mm}
+.sheet svg {display:block;width:100%;height:auto}
+.print-sheet {display:none}
 
 @media print {
-  .schematic {width:100%;max-width:none;margin:0;padding:0}
-  .schematic > h1,.schematic > .metadata {display:none}
+  .schematic {width:100%;max-width:none}
   .sheet {
-    width:297mm;
+    position:relative;
     height:210mm;
-    padding:12mm 16mm 7mm;
-    gap:5mm;
-    margin:0;
-    outline:0;
     break-inside:avoid;
     break-after:page;
     print-color-adjust:exact;
     -webkit-print-color-adjust:exact;
   }
+  .sheet + .sheet {margin:0}
   .sheet:last-child {break-after:auto}
-  .sheet h2 {font-size:13pt}
-  .sheet-footer {font-size:9pt}
+  .sheet svg {height:100%}
+  .print-sheet {
+    display:block;
+    position:absolute;
+    inset:0;
+    width:100%;
+    height:100%;
+    background:white;
+    pointer-events:none;
+  }
 }

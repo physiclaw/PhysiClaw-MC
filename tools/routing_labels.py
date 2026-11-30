@@ -3,6 +3,14 @@
 from inspection_views import boxes_overlap
 
 
+BOARD_NAMES = {
+    "U2": ("ESP 32", 0, -4.7),
+    "J1": ("12V input", 6.4, 0),
+    "J2": ("USB-C", 1.5, 2.25),
+    "J3": ("X motor", 0, 0),
+    "J4": ("Y motor", 0, 0),
+    "J5": ("Solenoid", 0, 2.5),
+}
 GRID_RADIUS = 40
 OFFSETS = sorted(
     (
@@ -67,11 +75,11 @@ def place_label(anchor, size, frame, *obstacle_sets):
     raise ValueError(f"No space for a PCB label near {anchor}")
 
 
-def routing_labels(anchors, names, bodies, hits, artwork, lands, frame):
+def routing_labels(anchors, bodies, hits, artwork, lands, frame, branches):
     result = {}
     fixed = []
     # Only the six landmark names occupy space while the board is at rest.
-    for ref, name in names.items():
+    for ref, (name, dx, dy) in BOARD_NAMES.items():
         name_w, ref_w = text_width(name), text_width(ref)
         other = [box for key, box in bodies.items() if key != ref]
         obstacles = artwork + other + fixed
@@ -86,12 +94,14 @@ def routing_labels(anchors, names, bodies, hits, artwork, lands, frame):
             name_box, ref_box = (a, b, a + name_w, d), (c - ref_w, b, c, d)
         else:
             size = max(name_w, ref_w), 2.13
-            box = place_label(anchors[ref], size, frame, obstacles)
+            x, y = anchors[ref]
+            box = place_label((x + dx, y + dy), size, frame, obstacles)
             a, b, c, d = box
             name_box, ref_box = (a, b, c, b + 1.03), (a, b + 1.10, c, d)
         result[ref] = [(name, name_box), (ref, ref_box)]
         fixed.append(box)
 
+    ref_clearance = {}
     for ref, anchor in anchors.items():
         if ref in result:
             continue
@@ -105,15 +115,23 @@ def routing_labels(anchors, names, bodies, hits, artwork, lands, frame):
             min(frame[3], d + height + 0.5),
         )
         other = [box for key, box in bodies.items() if key != ref]
+        # Only references on the same physical branch can appear together.
+        mates = {mate for group in branches if ref in group for mate in group}
+        occupied = fixed + [
+            ref_clearance[mate] for mate in mates if mate in ref_clearance
+        ]
         # Relax copper clearance in dense areas before moving a reference away from its part.
         box = place_label(
             anchor,
             (width, height),
             local,
-            artwork + other + fixed,
-            lands + other + fixed,
-            lands + fixed,
+            artwork + other + occupied,
+            lands + other + occupied,
+            lands + occupied,
+            occupied,
             fixed,
         )
         result[ref] = [(ref, box)]
+        left, top, right, bottom = box
+        ref_clearance[ref] = left - 0.12, top - 0.12, right + 0.12, bottom + 0.12
     return result

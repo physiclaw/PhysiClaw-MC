@@ -15,6 +15,10 @@ class Route:
     ends: list
 
 
+def pad_id(ref, index):
+    return f"pad-{ref}-{index}"
+
+
 def board_routes(board):
     layers = ("B.Cu", "F.Cu")
     points = defaultdict(set)
@@ -28,7 +32,7 @@ def board_routes(board):
                 if pad.net and pad.on_layer(layer):
                     key = layer, pad.net
                     points[key].add(pad.xy)
-                    pads[key].append((f"pad-{fp.ref}-{i}", pad))
+                    pads[key].append((pad_id(fp.ref, i), pad))
     for i, via in enumerate(children(board.tree, "via")):
         xy = tuple(values(via, "at"))
         for layer in values(via, "layers"):
@@ -100,16 +104,31 @@ def board_routes(board):
 
 
 def trace_connections(board, routes):
-    """Join signal runs through actual shared copper contacts, including layer changes."""
-    plane_nets = {
-        net for zone in children(board.tree, "zone") for net in values(zone, "net", [])
+    """Follow drawn copper through shared contacts up to a plane connection."""
+    plane_layers = defaultdict(set)
+    for zone in children(board.tree, "zone"):
+        for net in values(zone, "net", []):
+            plane_layers[net].update(
+                values(zone, "layer", []) or values(zone, "layers", [])
+            )
+    # A surface pad on an inner-plane supply is still part of the drawn branch.
+    # Its different trace ends can meet anywhere on the same copper land.
+    pads_off_plane = {
+        pad_id(fp.ref, i)
+        for fp in board.footprints
+        for i, pad in enumerate(fp.pads)
+        if pad.net in plane_layers
+        and not any(pad.on_layer(layer) for layer in plane_layers[pad.net])
     }
     touching = defaultdict(list)
     for i, route in enumerate(routes):
         for contact in route.ends:
-            # A plane return ends at its pad or via. A drawn tee still has real branches.
-            if route.net not in plane_nets or contact.startswith("node-"):
-                touching[route.net, contact].append(i)
+            if (
+                route.net not in plane_layers
+                or contact.startswith("node-")
+                or contact in pads_off_plane
+            ):
+                touching[contact].append(i)
 
     connections = {}
     for start in range(len(routes)):
@@ -121,7 +140,7 @@ def trace_connections(board, routes):
             if i in connections:
                 continue
             connections[i] = start
-            route = routes[i]
-            for contact in route.ends:
-                pending.extend(touching.get((route.net, contact), ()))
+            for contact in routes[i].ends:
+                # Each physical contact belongs to one net. Expand it just once.
+                pending.extend(touching.pop(contact, ()))
     return connections

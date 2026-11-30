@@ -72,10 +72,10 @@ jobs:
       - &setup_uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
 
-      - name: Install GNU Make and Xvfb
+      - name: Install build tools
         run: |
           apt-get update
-          apt-get install --yes --no-install-recommends make xvfb xauth libgl1-mesa-dri
+          apt-get install --yes --no-install-recommends make poppler-utils xvfb xauth libgl1-mesa-dri
 
       - name: Run checks
         run: make check
@@ -100,10 +100,10 @@ jobs:
       - *checkout
       - *setup_uv
 
-      - name: Install GNU Make and KiCad on Windows
+      - name: Install GNU Make, Poppler, and KiCad on Windows
         if: runner.os == 'Windows'
         run: |
-          choco install make --yes --no-progress
+          choco install make poppler --yes --no-progress
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $installer = Join-Path $env:RUNNER_TEMP 'kicad.exe'
@@ -120,9 +120,10 @@ jobs:
           if (-not (Test-Path -LiteralPath $cli -PathType Leaf)) { throw "KiCad CLI not found at $cli" }
           "KICAD_CLI=$cli" >> $env:GITHUB_ENV
 
-      - name: Install KiCad on macOS
+      - name: Install KiCad and Poppler on macOS
         if: runner.os == 'macOS'
         run: |
+          brew install poppler
           dmg="$RUNNER_TEMP/kicad.dmg"
           mount="$RUNNER_TEMP/kicad"
           curl --fail --silent --show-error --location --retry 3 --output "$dmg" "$KICAD_URL"

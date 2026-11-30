@@ -1,6 +1,5 @@
 const board = document.querySelector('.board');
-const readout = document.querySelector('.net-readout');
-const endpoints = readout.querySelector('.net-endpoints');
+const partsLink = document.querySelector('.board-meta a');
 const connections = new Map(), incident = new Map(), contactsOf = new Map();
 for (const trace of board.querySelectorAll('.trace')) {
   const connection = trace.dataset.connection;
@@ -13,7 +12,11 @@ for (const trace of board.querySelectorAll('.trace')) {
     incident.get(contact).push(trace);
   }
 }
-const layerName = trace => trace.classList.contains('top') ? 'Top copper' : 'Bottom copper';
+const connectorTraces = new Map();
+for (const connector of board.querySelectorAll('.part-hit[id^="J"]')) {
+  const pads = [...connector.parentElement.querySelectorAll('.land')];
+  connectorTraces.set(connector, new Set(pads.flatMap(pad => incident.get(pad) || [])));
+}
 const captionOf = id => document.getElementById('caption-' + id);
 const modifiedClick = event => event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
 const segments = [...board.querySelectorAll('.trace line')].map(line => {
@@ -22,8 +25,9 @@ const segments = [...board.querySelectorAll('.trace line')].map(line => {
   return {x, y, dx, dy, lengthSquared: dx * dx + dy * dy,
           radius: Number(line.getAttribute('stroke-width')) / 2, trace: line.parentElement};
 });
-let selectedPart;
-let selectedWire;
+let selected;
+let hoveredWire;
+let lastPick;
 
 function endpointName(el) {
   if (el.matches('.land')) {
@@ -34,53 +38,43 @@ function endpointName(el) {
   return el.matches('.via') ? 'Via' : el.dataset.name;
 }
 
-function connectionContacts(routes, selected) {
-  const visits = new Map(selected ? [[selected, 0]] : []);
+function connectionEnds(routes) {
+  const visits = new Map();
   for (const trace of routes) {
     for (const contact of contactsOf.get(trace)) visits.set(contact, (visits.get(contact) || 0) + 1);
   }
-  // Vias and junctions between two drawn legs belong to the path; only its terminals go in the readout.
-  const ends = [...visits.keys()].filter(el => el.matches('.land') || el === selected || visits.get(el) === 1);
-  return {all: visits.keys(), ends};
+  // A via or junction shared by two drawn legs is internal to the path.
+  return [...visits.keys()].filter(el => el.matches('.land') || visits.get(el) === 1);
 }
 
 for (const routes of connections.values()) {
   const first = routes[0];
-  const names = [...new Set(connectionContacts(routes).ends.map(endpointName))];
+  const names = [...new Set(connectionEnds(routes).map(endpointName))];
   first.setAttribute('aria-label', [first.dataset.net, ...names].join(', '));
 }
 
-function clearSelection() {
-  for (const el of board.querySelectorAll('.selected, .on-net, .connected, .net-label, .endpoint')) {
-    el.classList.remove('selected', 'on-net', 'connected', 'net-label', 'endpoint');
+function setSelection(target) {
+  previewWire(null);
+  lastPick = null;
+  for (const el of board.querySelectorAll('.selected, .on-net, .connected, .net-label')) {
+    el.classList.remove('selected', 'on-net', 'connected', 'net-label');
   }
-  selectedPart?.removeAttribute('aria-current');
-  selectedPart = null;
-  selectedWire = null;
+  selected?.removeAttribute('aria-current');
+  if (selected?.matches('.part-hit')) document.getElementById('bom-' + selected.id).removeAttribute('aria-current');
+  selected = target;
   board.classList.remove('net-active');
-  readout.hidden = true;
-}
-
-function showReadout(name, detail, ...contents) {
-  readout.querySelector('.net-name').textContent = name;
-  readout.querySelector('.route-layer').textContent = detail;
-  endpoints.replaceChildren(...contents);
-  endpoints.scrollTop = 0;
-  readout.hidden = false;
-}
-
-function selectPart(part) {
-  clearSelection();
-  if (!part) return;
-  selectedPart = part;
-  part.parentElement.classList.add('selected');
-  captionOf(part.id).classList.add('selected');
-  part.setAttribute('aria-current', 'location');
-  const row = document.getElementById('bom-' + part.id).closest('tr');
-  const source = row.querySelector('.part-source').cloneNode(true);
-  source.textContent = 'JLCPCB ' + source.textContent;
-  showReadout(part.id, row.querySelector('.part-name').textContent,
-              row.querySelector('.part-spec').textContent, ' · ', source);
+  partsLink.setAttribute('href', '#parts');
+  if (!target) return;
+  if (target.matches('.part-hit')) {
+    target.parentElement.classList.add('selected');
+    captionOf(target.id).classList.add('selected');
+    target.setAttribute('aria-current', 'location');
+    const reference = document.getElementById('bom-' + target.id);
+    reference.setAttribute('aria-current', 'location');
+    partsLink.setAttribute('href', '#' + reference.id);
+  } else {
+    highlightConnection(target);
+  }
 }
 
 function showEndpointLabels(refs) {
@@ -96,71 +90,57 @@ function showEndpointLabels(refs) {
   }
 }
 
-function selectWire(wire) {
-  clearSelection();
-  selectedWire = wire;
+function highlightConnection(wire) {
   const isTrace = wire.matches('.trace');
   const seeds = isTrace ? [wire] : incident.get(wire) || [];
-  // Start at the clicked leg so its nearby pin appears first in the readout.
   const routes = new Set(seeds);
   for (const seed of seeds) {
     for (const trace of connections.get(seed.dataset.connection)) routes.add(trace);
   }
-  for (const trace of routes) trace.classList.add('on-net');
-  const contacts = connectionContacts(routes, isTrace ? null : wire);
-  for (const el of contacts.all) el.classList.add('on-net');
-
-  const pinsByPart = new Map(), otherEnds = [];
-  for (const end of contacts.ends) {
-    const footprint = end.closest('.footprint');
-    if (footprint) footprint.classList.add('connected');
-    const part = footprint?.querySelector('.part-hit');
-    if (!part) {
-      otherEnds.push(document.createTextNode(endpointName(end)));
-      continue;
-    }
-    if (!pinsByPart.has(part.id)) pinsByPart.set(part.id, new Set());
-    if (end.dataset.pin) pinsByPart.get(part.id).add(end.dataset.pin);
+  const contacts = new Set(isTrace ? [] : [wire]);
+  for (const trace of routes) {
+    trace.classList.add('on-net');
+    for (const contact of contactsOf.get(trace)) contacts.add(contact);
   }
-  const items = [];
-  for (const [ref, pins] of pinsByPart) {
-    const link = document.createElement('a');
-    link.href = '#' + ref;
-    const ordered = [...pins].sort((a, b) => a.localeCompare(b, 'en', {numeric: true}));
-    link.textContent = ref + (pins.size ? (pins.size === 1 ? ' pin ' : ' pins ') + ordered.join(', ') : '');
-    items.push(link);
+  const refs = new Set();
+  for (const contact of contacts) {
+    contact.classList.add('on-net');
+    const footprint = contact.closest('.footprint');
+    if (!footprint) continue;
+    footprint.classList.add('connected');
+    refs.add(footprint.dataset.ref);
   }
-  items.push(...otherEnds);
-  showEndpointLabels(pinsByPart.keys());
-  const list = document.createDocumentFragment();
-  items.forEach((item, i) => {
-    if (i) list.append(items.length === 2 ? ' ↔ ' : ' · ');
-    list.append(item);
-  });
-  const layers = new Set([...routes].map(layerName));
-  showReadout(wire.dataset.net, layers.size > 1 ? 'Top and bottom copper' : [...layers].join(''), list);
+  showEndpointLabels(refs);
   board.classList.add('net-active');
 }
 
 function followFragment() {
   const target = document.getElementById(location.hash.slice(1));
-  selectPart(target?.matches('.part-hit') ? target : null);
+  if (target?.matches('.refs a')) {
+    setSelection(document.getElementById(target.hash.slice(1)));
+  } else if (target?.id !== 'parts') {
+    setSelection(target?.matches('.part-hit') ? target : null);
+  }
 }
 
-function selectInPlace(part, wire) {
-  if (wire) selectWire(wire);
-  else selectPart(part);
+function selectInPlace(target) {
+  setSelection(target);
   // Keep the drawing still when selecting on the board. BOM links jump to the part.
   const url = new URL(location.href);
-  url.hash = part?.id || '';
+  url.hash = target?.matches('.part-hit') ? target.id : '';
   if (url.href !== location.href) history.replaceState(history.state, '', url);
 }
 
-function nearestTrace(event, allowed) {
+function nearbyTraces(event, part, allowed) {
   const matrix = board.getScreenCTM();
   const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
-  let distance = (event.pointerType === 'touch' ? 10 : 5) / Math.hypot(matrix.a, matrix.b);
-  let trace = null;
+  let distance = (event.pointerType === 'touch' ? 14 : 8) / Math.hypot(matrix.a, matrix.b);
+  if (part && !allowed) {
+    // Leave room to pick the body of a small component between its leads.
+    const hit = part.firstElementChild;
+    distance = Math.min(distance, Math.min(hit.width.baseVal.value, hit.height.baseVal.value) / 6);
+  }
+  const hits = new Map();
   // Measure from the copper edge so both narrow signal traces and power traces are easy to hit.
   for (const segment of segments) {
     if (allowed && !allowed.has(segment.trace)) continue;
@@ -168,13 +148,66 @@ function nearestTrace(event, allowed) {
     const projection = segment.lengthSquared ? (x * segment.dx + y * segment.dy) / segment.lengthSquared : 0;
     const t = Math.max(0, Math.min(1, projection));
     const edge = Math.hypot(x - t * segment.dx, y - t * segment.dy) - segment.radius;
-    if (edge < distance) {
-      distance = edge;
-      trace = segment.trace;
-    }
+    if (edge >= distance) continue;
+    const id = segment.trace.dataset.connection;
+    if (!hits.has(id) || edge < hits.get(id).edge) hits.set(id, {edge, trace: segment.trace});
   }
-  return trace;
+  return [...hits.values()].sort((a, b) => a.edge - b.edge).map(hit => hit.trace);
 }
+
+function wireChoices(event, part, includeAlternates = true) {
+  // A footprint's transparent click area can cover both copper and the gap beside it.
+  const painted = part
+    ? document.elementsFromPoint(event.clientX, event.clientY).find(el => el.matches('.land, .via, .trace line'))
+    : event.target;
+  const direct = painted?.closest('.trace, .via');
+  // On a direct hover, only a pending repeat pick needs the other wires at this point.
+  if (direct && (!includeAlternates || direct.matches('.via'))) return [direct];
+  const connectedTraces = connectorTraces.get(part);
+  if (painted?.matches('.land')) return painted.dataset.net && (!part || connectedTraces) ? [painted] : [];
+  if (!direct && !part && !event.target.matches('.substrate')) return [];
+  const nearby = nearbyTraces(event, part, direct ? undefined : connectedTraces);
+  // At a crossing the first pick belongs to the copper drawn on top.
+  return direct ? [direct, ...nearby.filter(trace => trace.dataset.connection !== direct.dataset.connection)] : nearby;
+}
+
+function isRepeatPick(event) {
+  if (!lastPick) return false;
+  const tolerance = event.pointerType === 'touch' ? 8 : 3;
+  return Math.hypot(event.clientX - lastPick.x, event.clientY - lastPick.y) <= tolerance;
+}
+
+function pickAt(choices, repeat) {
+  const first = choices[0];
+  if (!repeat || choices.length < 2 || first.dataset.connection !== lastPick.first) return first;
+  const index = choices.findIndex(trace => trace.dataset.connection === lastPick.selected);
+  return choices[(index + 1) % choices.length];
+}
+
+function previewWire(wire) {
+  if (wire === hoveredWire) return;
+  hoveredWire?.classList.remove('wire-hover');
+  hoveredWire = wire;
+  wire?.classList.add('wire-hover');
+  board.classList.toggle('over-wire', Boolean(wire));
+}
+
+board.addEventListener('pointermove', event => {
+  if (event.pointerType === 'touch' || event.buttons || event.target.matches('.board-name')) {
+    previewWire(null);
+    return;
+  }
+  const repeat = isRepeatPick(event);
+  const choices = wireChoices(event, event.target.closest('.part-hit'), repeat);
+  const wire = pickAt(choices, repeat);
+  previewWire(wire?.matches('.trace') ? wire : null);
+});
+for (const type of ['pointerdown', 'pointercancel', 'pointerleave', 'focusout']) {
+  board.addEventListener(type, () => previewWire(null));
+}
+board.addEventListener('focusin', event => {
+  previewWire(event.target.matches('.trace:focus-visible') ? event.target : null);
+});
 
 // Pointer selection is painted on the copper. Keep keyboard focus on the tab path.
 board.addEventListener('mousedown', event => {
@@ -187,49 +220,24 @@ board.addEventListener('click', event => {
     return;
   }
   const part = event.target.closest('.part-hit');
-  // Transparent footprint targets can sit above visible copper inside a package.
-  const painted = part && event.detail
-    ? document.elementsFromPoint(event.clientX, event.clientY).find(el => el.matches('.land, .via, .trace line'))
-    : event.target;
-  let wire = painted?.closest('.trace, .via');
-  const connector = part && event.detail && part.id.startsWith('J');
-  if (!wire && painted?.matches('.land') && painted.dataset.net && (!part || connector)) {
-    wire = painted;
-  } else if (!wire && connector && !painted) {
-    const pads = [...part.parentElement.querySelectorAll('.land')];
-    wire = nearestTrace(event, new Set(pads.flatMap(pad => incident.get(pad) || [])));
-  } else if (!wire && event.target.matches('.substrate')) {
-    wire = nearestTrace(event);
+  const choices = event.detail ? wireChoices(event, part) : [event.target.closest('.trace, .via')];
+  const wire = pickAt(choices, isRepeatPick(event));
+  event.preventDefault();
+  selectInPlace(wire || part);
+  if (choices.length > 1) {
+    lastPick = {x: event.clientX, y: event.clientY, first: choices[0].dataset.connection, selected: wire.dataset.connection};
   }
-  event.preventDefault();
-  selectInPlace(wire ? null : part, wire);
-});
-endpoints.addEventListener('click', event => {
-  const link = event.target.closest('a');
-  if (!selectedWire || !link || modifiedClick(event)) return;
-  event.preventDefault();
-  const part = document.getElementById(link.hash.slice(1));
-  const links = [...endpoints.querySelectorAll('a')];
-  for (const item of links) item.removeAttribute('aria-current');
-  for (const el of board.querySelectorAll('.endpoint, .net-label')) el.classList.remove('endpoint', 'net-label');
-  link.setAttribute('aria-current', 'location');
-  part.parentElement.classList.add('endpoint');
-  captionOf(part.id).classList.add('endpoint');
-  showEndpointLabels([part.id, ...links.filter(item => item !== link).map(item => item.hash.slice(1))]);
-  part.scrollIntoView({block:'nearest', inline:'nearest'});
 });
 board.addEventListener('keydown', event => {
   if (event.target.matches('.trace') && (event.key === 'Enter' || event.key === ' ')) {
     event.preventDefault();
-    selectInPlace(null, event.target);
+    selectInPlace(event.target);
   }
 });
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && (selectedPart || selectedWire)) selectInPlace(null);
-});
-readout.querySelector('.clear-net').addEventListener('click', event => {
-  if (!event.detail) (selectedPart || board.querySelector('.trace.on-net[tabindex]') || board.parentElement).focus({preventScroll: true});
-  selectInPlace(null);
+  if (event.key !== 'Escape') return;
+  if (selected) selectInPlace(null);
+  else previewWire(null);
 });
 window.addEventListener('hashchange', followFragment);
 followFragment();

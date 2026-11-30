@@ -23,18 +23,25 @@ class RoutingPadTests(unittest.TestCase):
     def runs(self, net):
         return self.art.findall(SVG + f'g[@data-net="{net}"]')
 
+    def describe_contact(self, key):
+        el = self.by_id[key]
+        if el.get("class") == "land":
+            return key.removeprefix("pad-").rsplit("-", 1)[0], el.get("data-pin")
+        if el.get("class") == "via":
+            return "Via", float(el.get("cx")), float(el.get("cy"))
+        return (el.get("data-name"),)
+
+    def connection_contacts(self, net, start_pad):
+        legs = self.runs(net)
+        start = next(g for g in legs if start_pad in g.get("data-ends").split())
+        connection = start.get("data-connection")
+        selected = [g for g in legs if g.get("data-connection") == connection]
+        self.assertEqual(sum(g.get("tabindex") == "0" for g in selected), 1)
+        return {key for g in selected for key in g.get("data-ends").split()}
+
     def test_trace_geometry_keeps_the_physical_contacts_of_each_leg(self):
         def contacts(trace):
-            ends = set()
-            for key in trace.get("data-ends").split():
-                el = self.by_id[key]
-                if el.get("class") == "land":
-                    ends.add((key.split("-")[1], el.get("data-pin")))
-                elif el.get("class") == "via":
-                    ends.add(("Via", float(el.get("cx")), float(el.get("cy"))))
-                else:
-                    ends.add((el.get("data-name"),))
-            return ends
+            return {self.describe_contact(key) for key in trace.get("data-ends").split()}
 
         ground = [contacts(trace) for trace in self.runs("GND")]
         self.assertIn({("C32", "2"), ("Via", 127.45, 75.98)}, ground)
@@ -47,6 +54,35 @@ class RoutingPadTests(unittest.TestCase):
         self.assertIn(
             {("U3", "2"), ("U4", "3")}, [contacts(t) for t in self.runs("USB_DP_CONN")]
         )
+
+    def test_package_bodies_follow_the_fabrication_outline(self):
+        for group in self.art.findall(SVG + 'g[@class="footprint"]'):
+            if group.find(SVG + 'a[@class="part-hit"]') is None:
+                continue
+            ref = group.get("data-ref")
+            with self.subTest(ref=ref):
+                fab = group.find(SVG + 'g[@class="body-art"]')
+                face = group.find(SVG + 'polygon[@class="package-body"]')
+                self.assertIsNotNone(face)
+                self.assertEqual(face.get("transform"), fab.get("transform"))
+                layers = [el.get("class") for el in group]
+                cut = layers.index("package-body")
+                self.assertNotIn("land", layers[cut:])
+                self.assertFalse({"thermal-cap", "hole"}.intersection(layers[:cut]))
+
+        # Both the small resistor and the off-centre, chamfered DC jack must follow
+        # their bodies rather than the pad extent, mounting tabs or hit margin.
+        for ref, expected in (
+            ("R2", (-0.8, -0.4125, 0.8, 0.4125)),
+            ("J1", (-4.5, -0.7, 4.5, 13.7)),
+        ):
+            with self.subTest(ref=ref):
+                points = self.art.find(
+                    f".//{SVG}g[@data-ref='{ref}']//{SVG}polygon[@class='package-body']"
+                )
+                coords = list(map(float, points.get("points").split()))
+                xs, ys = coords[::2], coords[1::2]
+                self.assertEqual((min(xs), min(ys), max(xs), max(ys)), expected)
 
     def test_routing_labels_stay_close_to_their_footprints(self):
         for ref in ("R43", "C35"):
@@ -68,42 +104,40 @@ class RoutingPadTests(unittest.TestCase):
 
     def test_signal_selection_follows_branches_and_plane_returns_stay_local(self):
         def selection(net, start_pad):
-            legs = self.runs(net)
-            start = next(g for g in legs if start_pad in g.get("data-ends").split())
-            selected = [
-                g
-                for g in legs
-                if g.get("data-connection") == start.get("data-connection")
-            ]
-            self.assertEqual(sum(g.get("tabindex") == "0" for g in selected), 1)
-            contacts = {key for g in selected for key in g.get("data-ends").split()}
-            pins = {
-                (key.split("-")[1], self.by_id[key].get("data-pin"))
-                for key in contacts
-                if key.startswith("pad-")
+            return {
+                self.describe_contact(key)
+                for key in self.connection_contacts(net, start_pad)
+                if not key.startswith("node-")
             }
-            vias = {
-                (float(self.by_id[key].get("cx")), float(self.by_id[key].get("cy")))
-                for key in contacts
-                if key.startswith("via-")
-            }
-            return pins, vias
 
         self.assertEqual(
             selection("DRIVERS_DISABLE", "pad-U9-3"),
-            ({("U9", "4"), ("R9", "2"), ("U5", "2"), ("U6", "2"), ("TP5", "1")}, set()),
+            {("U9", "4"), ("R9", "2"), ("U5", "2"), ("U6", "2"), ("TP5", "1")},
         )
         self.assertEqual(
             selection("X_A1", "pad-U5-27"),
-            ({("U5", "24"), ("J3", "1")}, {(123, 82.92)}),
+            {("U5", "24"), ("J3", "1"), ("Via", 123, 82.92)},
         )
         # J5 and D4 use the same ground via. Each wire has its own local pair.
         self.assertEqual(
-            selection("GND", "pad-J5-1"), ({("J5", "2")}, {(103.4, 70.45)})
+            selection("GND", "pad-J5-1"), {("J5", "2"), ("Via", 103.4, 70.45)}
         )
         self.assertEqual(
-            selection("GND", "pad-D4-1"), ({("D4", "2")}, {(103.4, 70.45)})
+            selection("GND", "pad-D4-1"), {("D4", "2"), ("Via", 103.4, 70.45)}
         )
+
+    def test_reset_supply_branch_reaches_three_pins_and_its_plane_via(self):
+        pins = {"pad-R2-0", "pad-U11-2", "pad-C33-0"}
+        legs = self.runs("V3V3")
+        branch = [
+            leg for leg in legs if pins.intersection(leg.get("data-ends").split())
+        ]
+        self.assertEqual(len(branch), 4)
+        self.assertEqual(len({leg.get("data-connection") for leg in branch}), 1)
+        contacts = self.connection_contacts("V3V3", "pad-R2-0")
+        self.assertEqual({end for end in contacts if end.startswith("pad-")}, pins)
+        (via,) = contacts - pins
+        self.assertEqual(self.describe_contact(via), ("Via", 108.6, 53.08))
 
     def test_thermal_arrays_stay_visible_above_the_exposed_pad(self):
         for ref, count in (("U2", 12), ("U5", 16), ("U6", 16), ("J1", 0)):
